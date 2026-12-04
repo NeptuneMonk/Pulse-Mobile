@@ -1,5 +1,191 @@
 # Pulse Mobile
 
-Elektron-mempool signaled voice and video.
+**Elektron-Mempool Signaled Voice & Video**
 
-The application is added in the first pull request.
+Pulse Mobile places encrypted peer-to-peer voice and video calls. Call setup travels as short-lived Elektron transactions. After the WebRTC session connects, the chain is out of the path. Media goes directly between the two browsers.
+
+This repository is the app. It does not import the Cthulhu application. On [NeptuneMonk/Pulse-Mobile](https://github.com/NeptuneMonk/Pulse-Mobile) these files are the repository root.
+
+## GitHub Pages
+
+`.github/workflows/pages.yml` builds this app on pushes to `main` and deploys to:
+
+https://neptunemonk.github.io/Pulse-Mobile/
+
+The asset base path is `/Pulse-Mobile`, set by `package.json` `"homepage"` and `PUBLIC_URL` in the workflow. The repository name is case-sensitive in that URL. Enable GitHub Pages for the repository (source: GitHub Actions) before the first deploy.
+
+The same tree is also kept under `beacon/` on `cthulhuwebapp` so the extraction stays next to the code it came from. That copy does not change the Cthulhu app. Pages for the product belongs on this repository, because the base path is `/Pulse-Mobile`, not `/cthulhuwebapp`.
+
+## What it is, and what it is not
+
+Pulse Mobile is not a social network, not a wallet, and not a messaging platform. It does one job: establish an encrypted WebRTC call using Elektron mempool signaling.
+
+Kept from Cthulhu's phone: P2FK signaling, ECIES, SDP compression, RING/ANSW dust markers, mempool monitoring, audio calls, video calls, voicemail, and the answering machine.
+
+Removed: mesh networking, mesh relays, mesh websockets, social features, the marketplace, feeds, profiles, and the wallet dashboard.
+
+## Architecture
+
+```
+Elektron mempool  ->  encrypted P2FK signal  ->  WebRTC  ->  voice / video
+```
+
+| Piece | Where | Role |
+| --- | --- | --- |
+| Chain params and API URLs | `src/config/chain.js` | Elektron magic, ports, address versions, mempool base URL |
+| Product name | `src/config/brand.js` | Pulse Mobile labels, Pulse ID scheme |
+| ICE servers | `src/config/ice.js` | Google STUN plus TURN from env |
+| SDP, RING, ANSW, monitor | `src/signaling/webrtcPhone.js` | Unchanged call signaling |
+| P2FK encode / private message | `src/signaling/p2fk.js` | Subset of Cthulhu's encoder |
+| Transaction build and broadcast | `src/signaling/txBuilder.js` | Client-side PSBT, Elektron explorer |
+| Explorer HTTP | `src/signaling/chainExplorer.js` | mempool.space-shaped REST |
+| ECIES | `src/crypto/ecies.js` | SUP-compatible encryption |
+| Microphone and camera | `src/phone/mediaPermissions.js` | The only `getUserMedia` wrapper |
+| Contacts | `src/contacts/` | Local name, address, encryption key |
+| Keys and settings | `src/storage/` | Browser storage only |
+
+There is no application server. The browser talks to the public Elektron explorer, to STUN/TURN, and to the other peer.
+
+## Call flow
+
+Caller:
+
+1. Open the microphone (and camera, for video) through `requestUserMedia`.
+2. Create a WebRTC offer and wait briefly for ICE candidates to gather into the SDP.
+3. Compress the SDP, encrypt it to the recipient's public key (ECIES), wrap it as a P2FK private message.
+4. Broadcast a transaction whose dust outputs are **547 leptons**. The payload starts with `RING:` and includes the caller's address and encryption key.
+
+Recipient:
+
+1. Poll the Elektron mempool for transactions that pay the local signaling address.
+2. Recognize dust **547** as RING and **548** as ANSW. Ignore anything else.
+3. Decrypt the SDP, build an answer, encrypt it to the caller, broadcast dust **548**.
+
+Caller:
+
+1. Decrypt the answer, apply it to the peer connection.
+2. When ICE connects, signaling is finished. Confirmation is not required. Mempool propagation is enough.
+
+The WebRTC media path is ordinary browser audio and video. It is encrypted by DTLS-SRTP. The Elektron transaction only carries the encrypted session description.
+
+## Elektron
+
+Elektron Net is a minimal fork of Bitcoin Core ([elektron-net.org](https://elektron-net.org), node source [kutlusoy/elektron-net](https://github.com/kutlusoy/elektron-net)). Pulse Mobile uses Elektron mainnet. Parameters below are from `src/kernel/chainparams.cpp` on that repository and were checked against the public site.
+
+| Parameter | Elektron mainnet |
+| --- | --- |
+| Network magic | `0xe1ec7a6e` |
+| P2P port | 8333 |
+| RPC port | 8332 |
+| P2PKH version / script / WIF | 0 / 5 / 128 (same numbers as Bitcoin) |
+| BIP32 versions | `0x0488B21E` / `0x0488ADE4` |
+| Bech32 HRP | `be` (`be1q…`, `be1p…`) |
+| Block interval | 60 seconds |
+| Unit | Elek, 1 Elek = 100,000,000 leptons |
+| Prune depth | 197,280 blocks, about 137 days |
+
+Signaling still uses legacy P2PKH and base58 P2FK payload addresses (version byte 0), the same encoding Cthulhu used on Bitcoin. A signaling address therefore **looks like a Bitcoin address**. It is an Elektron address. Sending Bitcoin to it does nothing on Elektron, and sending Elek to a Bitcoin wallet does nothing there.
+
+The P2FK signed-message prefix inside the encrypted envelope is still `Bitcoin Signed Message`. That string is part of the signaling format. Elektron consensus does not check it. It was not changed.
+
+Testnet parameters (magic `0x0b110907`, port 18333, version byte 111, HRP `tb`) are in `src/config/chain.js`. Select them with `REACT_APP_ELEKTRON_NETWORK=testnet` and point `REACT_APP_MEMPOOL_API` at an explorer you run. There is no public testnet explorer.
+
+### Public mempool API
+
+[mempool.elektron-net.org](https://mempool.elektron-net.org) is a mempool.space fork. Its REST API allows browser calls (`Access-Control-Allow-Origin: *`). Checked while this app was extracted:
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/fees/recommended` | JSON fees |
+| `GET /api/v1/backend-info` | `backend: electrum`, core `Elektron:4.0.6` |
+| `GET /api/address/:addr` | Address stats |
+| `GET /api/address/:addr/utxo` | UTXOs (large addresses can take tens of seconds) |
+| `GET /api/address/:addr/txs` | Transactions, confirmed and unconfirmed |
+| `GET /api/tx/:txid` and `/hex` | Transaction lookup |
+| `POST /api/tx` | Broadcast raw hex (`text/plain`) |
+| `GET /api/v1/ws` | **404.** The public proxy does not expose the websocket |
+| `GET /api/address/:addr/txs/mempool` | **404** HTML, not an empty mempool list |
+
+The call monitor still understands the mempool.space websocket (`track-address` / `address-transactions`). Leave `REACT_APP_MEMPOOL_WS` empty unless you run [elektron-net-mempool](https://github.com/kutlusoy/elektron-net-mempool) yourself and proxy `wss://<host>/api/v1/ws`. With the public host, discovery is REST polling every 4 seconds of `/address/{address}/txs`, skipping confirmed transactions. That is the same RING/ANSW detection as the original mempool slice. Set `REACT_APP_MEMPOOL_ADDRESS_TXS=/address/{address}/txs/mempool` if your explorer mounts that route.
+
+Defaults and overrides live in `src/config/chain.js`:
+
+| Variable | Default |
+| --- | --- |
+| `REACT_APP_MEMPOOL_API` | `https://mempool.elektron-net.org/api` |
+| `REACT_APP_MEMPOOL_WS` | empty (polling only) |
+| `REACT_APP_MEMPOOL_ADDRESS_TXS` | `/address/{address}/txs` |
+| `REACT_APP_ELEKTRON_NETWORK` | `mainnet` |
+
+If that public API disappears, do not add a backend to Pulse Mobile. Run an Elektron node ([elektrond](https://github.com/kutlusoy/elektron-net), P2P 8333, RPC 8332) and the Elektron mempool explorer, then set the two URL variables to your host.
+
+## Privacy and signaling
+
+Elektron transactions used here are ephemeral signaling packets. They need to reach the public mempool, be visible to the other person's client, and stay visible long enough for that client to poll them. They do not need to be confirmed, and they are not a record the application stores.
+
+Elektron prunes transaction history after about 137 days (197,280 blocks at a 60-second target). This is a consensus rule, not an optional node setting: the project site and `MandatoryPruneDepth` in `chainparams.cpp` both set that window, and there is no archival mode. Signaling is built around propagation rather than confirmation. A signal that happens to be mined is still removed from chain history after that window. Nodes keep block headers and the current UTXO set; the full transaction content, including the scripts that carried the encrypted SDP, is what the prune deletes.
+
+## Encryption
+
+The SDP is encrypted with the same ECIES construction Cthulhu used for SUP private messages (ephemeral secp256k1 key, double SHA-256 of the shared point, AES-256-CBC). It is wrapped as `SEC`, then as a signed P2FK payload, then split into 20-byte base58 addresses. Only the recipient's private key decrypts it. The Elektron network sees ciphertext.
+
+## WebRTC and TURN
+
+`src/config/ice.js` always includes Google STUN (`stun.l.google.com` and the two extra Google servers) plus `stun.stunprotocol.org`. TURN defaults to the same public Open Relay endpoints the Cthulhu phone used, so calls that need a relay still have one. Override them at build time:
+
+```
+REACT_APP_TURN_URL=turn:example:3478
+REACT_APP_TURN_USERNAME=
+REACT_APP_TURN_PASSWORD=
+```
+
+`REACT_APP_TURN_URL` may be a comma-separated list. Set it to `off` for STUN only. These values are baked in by Create React App at build time. Set them as GitHub Actions variables when Pages builds the site.
+
+## Signaling key
+
+Broadcasting a signal spends leptons on dust and miner fees. The app generates one key in the browser and stores the WIF in local storage. The screen shows that address, a fee balance read from the explorer, and a way to copy or import the key. That is the whole funding surface. There is no balance history, no send form, and no seed-phrase setup.
+
+Fund the address with Elektron (Elek) only. A new key has no coins until you send it some. Test calls need enough leptons for a few hundred dust outputs (a compressed audio SDP is a few hundred bytes, 20 bytes per output, 547 or 548 leptons each, plus the fee).
+
+The key is not encrypted at rest. Treat the WIF like a password. Losing it means you cannot decrypt incoming signals to that identity.
+
+## Contacts and Pulse IDs
+
+Someone you can call is a local record: name, Elektron address, encryption public key. You share yours as a Pulse ID, a `pulse://id?a=…&x=…&y=…` text (the scheme follows `APP_ID_SCHEME` in `src/config/brand.js`). The call screen shows that text as a QR code and as something you can copy. The other person scans it with the device camera or pastes it. Recent IDs stay on this device so you can call back. Nothing about the ID is uploaded.
+
+Call settings (accept calls, answering machine, greeting, status text) are local too. The old Cthulhu API that published those settings is gone. The recipient's own app enforces them when a RING arrives:
+
+- Accept calls on: show the incoming-call alert.
+- Accept calls off, answering machine on: answer automatically with the normal ANSW transaction, play the local greeting into the call, record the remote audio, hang up, and keep the recording on this device.
+- Accept calls off, answering machine off: ignore the RING. The caller times out.
+
+The dialer's "leave a voicemail" button records audio on the caller's device only. An encrypted SDP packet cannot hold a sound file, and Pulse Mobile does not upload to IPFS. The answering-machine path above is how a message actually reaches the other person, and it uses the same RING/ANSW signaling as a live call.
+
+## Mobile and a future store build
+
+The UI is a single column on a phone, with safe-area padding and touch-friendly call buttons. `public/manifest.json` is a standalone web app manifest (name Pulse Mobile, short name Pulse). Camera and microphone prompts go through `src/phone/mediaPermissions.js` only. Fullscreen is optional and does nothing on webviews that lack the Fullscreen API.
+
+A native wrapper such as Capacitor is not included. The app is a static build and does not depend on Node, Electron, or a desktop-only browser API.
+
+## Develop
+
+```bash
+npm ci
+npm start
+```
+
+Production build:
+
+```bash
+npm run build
+```
+
+`homepage` is `https://neptunemonk.github.io/Pulse-Mobile`, so the production bundle prefixes asset URLs with `/Pulse-Mobile`. Open `build/index.html` via that Pages site, or serve `build/` under a `/Pulse-Mobile/` path.
+
+Copy `env.example` to `.env` to override the explorer or TURN servers. Restart the dev server after changing `REACT_APP_*` variables.
+
+## Docs
+
+- [Extraction report](docs/EXTRACTION_REPORT.md)
+- [Dependency map](docs/DEPENDENCY_MAP.md)
+- [Migration log](docs/MIGRATION_LOG.md)
