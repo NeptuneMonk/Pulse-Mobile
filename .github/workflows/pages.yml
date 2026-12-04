@@ -1,0 +1,52 @@
+name: Deploy Pulse Mobile to GitHub Pages
+
+# This file is written for the Pulse Mobile repository root
+# (https://github.com/NeptuneMonk/Pulse-Mobile).
+# Copy the contents of this app directory to that repo root and this workflow
+# lands at .github/workflows/pages.yml.
+#
+# Published URL: https://neptunemonk.github.io/Pulse-Mobile/
+# Asset base path: /Pulse-Mobile  (matches package.json "homepage")
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pulse-mobile-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Build
+        run: npm run build
+        env:
+          CI: true
+          PUBLIC_URL: /Pulse-Mobile
+          REACT_APP_MEMPOOL_API: ${{ vars.REACT_APP_MEMPOOL_API }}
+          REACT_APP_MEMPOOL_WS: ${{ vars.REACT_APP_MEMPOOL_WS }}
+          REACT_APP_TURN_URL: ${{ vars.REACT_APP_TURN_URL }}
+          REACT_APP_TURN_USERNAME: ${{ vars.REACT_APP_TURN_USERNAME }}
+          REACT_APP_TURN_PASSWORD: ${{ vars.REACT_APP_TURN_PASSWORD }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build
+      - id: deployment
+        uses: actions/deploy-pages@v4

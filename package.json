@@ -1,0 +1,61 @@
+{
+  "name": "pulse-mobile",
+  "productName": "Pulse Mobile",
+  "version": "0.1.0",
+  "private": true,
+  "homepage": "https://neptunemonk.github.io/Pulse-Mobile",
+  "description": "Encrypted peer-to-peer voice and video. Call setup is signaled through the Elektron mempool.",
+  "dependencies": {
+    "@bitcoin-js/tiny-secp256k1-asmjs": "2.2.4",
+    "@noble/hashes": "1.6.1",
+    "@noble/secp256k1": "1.7.1",
+    "@zxing/browser": "^0.1.5",
+    "bitcoinjs-lib": "7.0.1",
+    "buffer": "6.0.3",
+    "ecpair": "3.0.1",
+    "process": "0.11.10",
+    "qrcode.react": "^4.2.0",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "react-icons": "5.6.0",
+    "react-scripts": "5.0.1",
+    "sonner": "2.0.3"
+  },
+  "devDependencies": {
+    "@craco/craco": "7.1.0",
+    "autoprefixer": "10.4.20",
+    "postcss": "8.4.49",
+    "tailwindcss": "3.4.17"
+  },
+  "scripts": {
+    "start": "craco start",
+    "build": "GENERATE_SOURCEMAP=false craco build",
+    "test": "craco test --watchAll=false"
+  },
+  "eslintConfig": {
+    "extends": [
+      "react-app"
+    ],
+    "globals": {
+      "BigInt": "readonly"
+    },
+    "rules": {
+      "react-hooks/exhaustive-deps": "off"
+    }
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all",
+      "last 2 iOS versions",
+      "last 2 ChromeAndroid versions"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version",
+      "last 1 ios version"
+    ]
+  }
+}
