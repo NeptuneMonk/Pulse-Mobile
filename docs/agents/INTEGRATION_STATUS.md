@@ -31,15 +31,21 @@ Proven on Elektron: **nothing**. Cthulhu completed real audio and video calls us
 
 ## Security Decisions
 
-No specialist threat model is in the repo. No security change is in this branch. Key backup and permission handling are owner requests and are tracked for the following pull request, not implemented here.
-
-## UX Decisions
-
-No specialist UX review is in the repo. This branch adds a call log the owner can copy or export. It does not change screens for backup, public profile, or permission prompts. Those are the next pull request.
+No specialist threat model is in the repo.
 
 | Source | Recommendation | Evidence | Decision | Reason | Status | Test required | Affected files | Related commit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Owner, this run | Capture Stage 2–4 events and make the log exportable. | Existing `callLog` already stored timestamped lines. It did not name every checklist event, and Settings showed only the last 40 lines without copy or download. | ACCEPT NOW | Logging and a viewer do not change SDP, encryption, or transactions. The owner needs the log to paste back real-device results. | Done in the instrumentation commit | Owner paste of a log after Stage 2. | `src/phone/callDebugLog.js`, `src/components/CallDebugPanel.js`, `src/components/ActiveCall.js`, `src/pages/PulseApp.js` | instrumentation commit on this branch |
+| Owner | Encrypt the signaling key with a passphrase and offer a file and a QR so another browser can restore it. State that the holder of the backup controls the key and its Elek. No server. | The key is a WIF in localStorage. Clearing site data or changing devices loses the Pulse ID and any Elek on that address. | ACCEPT NOW | Owner request. Encryption is Web Crypto PBKDF2-SHA-256 and AES-GCM. It does not touch call signaling. A raw WIF import remains behind an explicit warning. | Done in the key-backup commit | Owner: create a backup, restore it in a second browser profile, confirm the address matches, and confirm a wrong passphrase fails. | `src/storage/keyBackup.js`, `src/components/KeyBackup.js`, `src/components/SignalingKeyStatus.js` | key-backup commit |
+
+## UX Decisions
+
+No specialist UX review is in the repo. The call log is on the Stage 1/2 branch. Permission handling is an owner request on the following branch and is recorded with that commit.
+
+| Source | Recommendation | Evidence | Decision | Reason | Status | Test required | Affected files | Related commit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Owner, this run | Capture Stage 2–4 events and make the log exportable. | Existing `callLog` already stored timestamped lines. It did not name every checklist event, and Settings showed only the last 40 lines without copy or download. | ACCEPT NOW | Logging and a viewer do not change SDP, encryption, or transactions. The owner needs the log to paste back real-device results. | Done in the instrumentation commit | Owner paste of a log after Stage 2. | `src/phone/callDebugLog.js`, `src/components/CallDebugPanel.js`, `src/components/ActiveCall.js`, `src/pages/PulseApp.js` | instrumentation commit on the Stage 1/2 branch |
+| Owner | Wait for mic/camera permission before RING, ANSW, or QR scan. Retry denied, dismissed, missing, and busy devices. If the camera is refused on a video call, continue as audio. | Cthulhu `ActiveCall` already awaited `getUserMedia` and returned before `broadcastRing` / `broadcastAnswer` on denial. It did not name dismissed or in-use, and a camera denial aborted the whole call. The walkie page pre-requested the mic and released the tracks. | ACCEPT NOW | This is required before Stage 3 and matches the working order. The audio fallback is the owner's addition. Signaling bytes are unchanged. The offer is created only after the microphone promise settles. | Done in the permissions commit | Owner: deny, dismiss, and retry a mic prompt; deny camera on a video call and confirm the log shows audio-only and a RING only after that. | `src/phone/mediaPermissions.js`, `src/signaling/webrtcPhone.js`, `src/components/ActiveCall.js`, `src/components/PhoneDialer.js`, `src/components/QrScanner.js`, `src/components/CallSettings.js` | permissions commit |
+| Owner | Let callers pick people by name. Optional public name, handle, note, and emoji. | A Pulse ID already carried an optional name. An on-chain profile would be a new transaction and would expire when Elektron prunes history (~137 days). RING/ANSW must stay unchanged. | ACCEPT NOW for the ID and the local address book. DEFER the on-chain publish. | The QR and the address book need no protocol change and survive pruning. Publishing on Elektron is TEST FIRST after Stage 2, not part of this change. | ID fields done. Chain publish not started. | Owner: check PUBLIC, scan the ID on a second device, confirm the address book shows the name and handle. | `src/contacts/pulseId.js`, `src/contacts/contacts.js`, `src/components/PulseIdCard.js`, `src/pages/PulseApp.js` | public-card commit |
 
 ## Awaiting Tests
 
@@ -52,7 +58,7 @@ No specialist UX review is in the repo. This branch adds a call log the owner ca
 
 - Fee and eviction experiments (Stage 7) until Stage 2 has a txid.
 - Direct Elektron mobile-node integration (Stage 8). The web app uses the public REST explorer.
-- On-chain public profile via a new P2FK message. Owner asked for optional public contact info. The least invasive design is fields inside the Pulse ID QR and the local address book. An on-chain copy would be a new transaction type and must be TEST FIRST, not mixed into RING/ANSW. Scheduled for the following pull request as a deferred publish path, with the QR/address-book path implemented there.
+- On-chain public profile via a new P2FK message. See the UX decision below. Not implemented. Do not add it until Stage 2 has a successful RING and ANSW, and a separate test shows a non-call dust transaction relays.
 
 ## Rejected Recommendations
 

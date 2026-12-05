@@ -18,7 +18,7 @@ function save(rows) {
   return rows;
 }
 
-export function addContact({ name, address, pkx, pky, avatar }) {
+export function addContact({ name, address, pkx, pky, avatar, handle, note, emoji }) {
   const rows = loadContacts().filter((c) => c.address !== address);
   const contact = {
     id: `c_${Date.now().toString(36)}`,
@@ -26,6 +26,9 @@ export function addContact({ name, address, pkx, pky, avatar }) {
     address: address.trim(),
     pkx: (pkx || '').trim().toLowerCase(),
     pky: (pky || '').trim().toLowerCase(),
+    handle: (handle || '').trim().slice(0, 24),
+    note: (note || '').trim().slice(0, 80),
+    emoji: (emoji || '').trim().slice(0, 8),
     avatar: avatar || '',
     addedAt: Date.now(),
   };

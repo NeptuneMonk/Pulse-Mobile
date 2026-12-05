@@ -147,11 +147,13 @@ Broadcasting a signal spends leptons on dust and miner fees. The app generates o
 
 Fund the address with Elektron (Elek) only. A new key has no coins until you send it some. Test calls need enough leptons for a few hundred dust outputs (a compressed audio SDP is a few hundred bytes, 20 bytes per output, 547 or 548 leptons each, plus the fee).
 
-The key is not encrypted at rest. Treat the WIF like a password. Losing it means you cannot decrypt incoming signals to that identity.
+The key is not encrypted at rest. Treat a raw WIF like a password. Losing the key means you cannot decrypt incoming signals to that identity, and any Elek on the address is stuck with it.
+
+The signaling panel can wrap the key in a passphrase (PBKDF2-SHA-256 and AES-GCM, 150,000 iterations) and give you the same text as a download and as a QR code. Restore that text with the passphrase on another browser. Whoever has the backup and the passphrase controls the key and its Elek. There is no recovery service. A wrong passphrase does not reveal the key.
 
 ## Contacts and Pulse IDs
 
-Someone you can call is a local record: name, Elektron address, encryption public key. You share yours as a Pulse ID, a `pulse://id?a=…&x=…&y=…` text (the scheme follows `APP_ID_SCHEME` in `src/config/brand.js`). The call screen shows that text as a QR code and as something you can copy. The other person scans it with the device camera or pastes it. Recent IDs stay on this device so you can call back. Nothing about the ID is uploaded.
+Someone you can call is a local record: name, Elektron address, encryption public key, and any public handle, note, or emoji they chose to put on their Pulse ID. You share yours as a `pulse://id?a=…&x=…&y=…` text (the scheme follows `APP_ID_SCHEME` in `src/config/brand.js`). Name, handle, note, and emoji are added only when you check PUBLIC. Anyone who sees that code can read those fields. The private key is never in the code. The address book shows the name, not only the key. Nothing is uploaded, and this version does not publish the profile as an Elektron transaction. That would be a new signal, it would age out when Elektron prunes history after about 137 days, and it waits until Stage 2 signaling is proven.
 
 Call settings (accept calls, answering machine, greeting, status text) are local too. The old Cthulhu API that published those settings is gone. The recipient's own app enforces them when a RING arrives:
 
