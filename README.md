@@ -153,7 +153,7 @@ The signaling panel can wrap the key in a passphrase (PBKDF2-SHA-256 and AES-GCM
 
 ## Contacts and Pulse IDs
 
-Someone you can call is a local record: name, Elektron address, encryption public key. You share yours as a Pulse ID, a `pulse://id?a=…&x=…&y=…` text (the scheme follows `APP_ID_SCHEME` in `src/config/brand.js`). The call screen shows that text as a QR code and as something you can copy. The other person scans it with the device camera or pastes it. Recent IDs stay on this device so you can call back. Nothing about the ID is uploaded.
+Someone you can call is a local record: name, Elektron address, encryption public key, and any public handle, note, or emoji they chose to put on their Pulse ID. You share yours as a `pulse://id?a=…&x=…&y=…` text (the scheme follows `APP_ID_SCHEME` in `src/config/brand.js`). Name, handle, note, and emoji are added only when you check PUBLIC. Anyone who sees that code can read those fields. The private key is never in the code. The address book shows the name, not only the key. Nothing is uploaded, and this version does not publish the profile as an Elektron transaction. That would be a new signal, it would age out when Elektron prunes history after about 137 days, and it waits until Stage 2 signaling is proven.
 
 Call settings (accept calls, answering machine, greeting, status text) are local too. The old Cthulhu API that published those settings is gone. The recipient's own app enforces them when a RING arrives:
 

@@ -9,7 +9,7 @@ import { loadOrCreateIdentity } from '../storage/keys';
 import { loadSettings, loadGreeting } from '../storage/settings';
 import { addVoicemail, listVoicemails, deleteVoicemail } from '../storage/voicemail';
 import { addContact, loadContacts, removeContact, toDialerContact } from '../contacts/contacts';
-import { decodePulseId, loadDisplayName } from '../contacts/pulseId';
+import { decodePulseId } from '../contacts/pulseId';
 import PulseIdCard from '../components/PulseIdCard';
 import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
@@ -34,7 +34,6 @@ export default function PulseApp() {
   const [form, setForm] = useState({ name: '', address: '', pkx: '', pky: '' });
   const [pasteId, setPasteId] = useState('');
   const [scanning, setScanning] = useState(false);
-  const [displayName, setDisplayName] = useState('');
   const activeCallRef = useRef(null);
   const incomingRef = useRef(null);
   const contactsRef = useRef([]);
@@ -59,7 +58,6 @@ export default function PulseApp() {
     } catch (e) {
       toast.error(e.message || 'Could not create a signaling key');
     }
-    setDisplayName(loadDisplayName());
     refreshLists();
   }, [refreshLists]);
 
@@ -359,7 +357,7 @@ export default function PulseApp() {
                       OPEN DIALER
                     </button>
                   </div>
-                  <PulseIdCard identity={identity} displayName={displayName} onDisplayName={setDisplayName} />
+                  <PulseIdCard identity={identity} />
                   <div className="mb-4 space-y-2">
                     <p className="text-[10px] font-mono text-green-500">ADD A PULSE ID</p>
                     <textarea
@@ -394,7 +392,8 @@ export default function PulseApp() {
                     {contacts.map((c) => (
                       <li key={c.address} className="flex items-center justify-between gap-2 border border-green-900/30 rounded px-3 py-2">
                         <div className="min-w-0">
-                          <p className="text-[11px] font-mono text-green-300 truncate">{c.name}</p>
+                          <p className="text-[11px] font-mono text-green-300 truncate">{c.emoji ? `${c.emoji} ` : ''}{c.name}{c.handle ? ` · ${c.handle}` : ''}</p>
+                          {c.note ? <p className="text-[9px] font-mono text-green-600 truncate">{c.note}</p> : null}
                           <p className="text-[9px] font-mono text-green-800 truncate">{c.address}</p>
                         </div>
                         <button type="button" onClick={() => { removeContact(c.address); refreshLists(); }}
