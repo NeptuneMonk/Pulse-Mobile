@@ -2,17 +2,15 @@
 
 Lead decision log for Pulse Mobile. Specialist reports are advisory. The owner has final authority.
 
-Reports read for this reconciliation, from their open pull-request branches, not from `main`:
+The owner merged the three specialist reports into `main` (PRs #3, #6, and #7, merge `ce3a392`). This log does not edit those files. Application source is unchanged since `b122c70` (PRs #2 and #4). Claims were checked against that source and against the reports now at:
 
-- `ELEKTRON_INTEGRATION.md` — PR #3, branch `agents/elektron-integration`
-- `UX_REVIEW.md` — PR #6, branch `cursor/ux-review-5238`
-- `THREAT_MODEL.md` — PR #7, branch `cursor/threat-model-c0d7`
-
-Those three files are not on `main`. This log does not merge them. Claims were checked against `main` at `b122c70` (PRs #2 and #4 merged).
+- [docs/agents/ELEKTRON_INTEGRATION.md](ELEKTRON_INTEGRATION.md) — PR #3
+- [docs/agents/UX_REVIEW.md](UX_REVIEW.md) — PR #6, with screenshots in [docs/agents/ux-screenshots/](ux-screenshots/)
+- [docs/agents/THREAT_MODEL.md](THREAT_MODEL.md) — PR #7
 
 ## Current Build Status
 
-- `main` includes the Stage 1/2 readiness work and the permissions, key-backup, and public Pulse ID work.
+- `main` includes the Stage 1/2 readiness work, the permissions, key-backup, and public Pulse ID work, and the three specialist reports above.
 - `npm run build` passed on those branches before merge. This reconciliation changes only this file.
 - Pages run [47269146536](https://github.com/NeptuneMonk/Pulse-Mobile/actions/runs/47269146536): attempt 1 failed because Pages was disabled; attempt 2 succeeded after the owner set the source to GitHub Actions. The workflow on `main` uses actions v5 (Node 24 runtime) and builds the site with Node 22. Asset prefix remains `/Pulse-Mobile/`.
 
