@@ -23,6 +23,7 @@ import {
 } from '../signaling/webrtcPhone';
 import { callLog, stageLog } from '../phone/callDebugLog';
 import { getIceServers } from '../config/ice';
+import { permissionMessage } from '../phone/mediaPermissions';
 import { fullscreenSupported, isFullscreen as fullscreenActive, enterFullscreen, exitFullscreen } from '../phone/fullscreen';
 import {
   startDialingTone, stopDialingTone,
@@ -79,7 +80,8 @@ export default function ActiveCall({
   const [audioLevel, setAudioLevel] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hasVideo, setHasVideo] = useState(callType === 'video');
-  const [permError, setPermError] = useState(null); // 'mic' | 'camera' | null
+  const [permError, setPermError] = useState(null);
+  const [mediaNote, setMediaNote] = useState('');
 
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
@@ -290,29 +292,36 @@ export default function ActiveCall({
     stageLog('CALL_START', { direction: 'outgoing', video: isVideo, peer: contact.address });
 
     try {
-      setCallState('initiating');
+      setPermError(null);
+      setMediaNote('');
+      setCallState('permission');
       answerAppliedRef.current = false;
-      callLog('INFO', `REQUESTING ${isVideo ? 'CAMERA + MICROPHONE' : 'MICROPHONE'} ACCESS...`);
-      let pc, localStream;
+      callLog('INFO', 'WAITING FOR PERMISSION BEFORE RING');
+      let pc;
+      let localStream;
       try {
-        const conn = await createMediaConnection({ video: isVideo });
+        const conn = await createMediaConnection({
+          video: isVideo,
+          onWaiting: () => setCallState('permission'),
+        });
         pc = conn.pc;
         localStream = conn.localStream;
-      } catch (err) {
-        const msg = err.message || err.name || '';
-        if (msg.includes('Permission denied') || msg.includes('NotAllowedError') || err.name === 'NotAllowedError') {
-          setPermError(isVideo ? 'camera' : 'mic');
-          callLog('ERROR', `${isVideo ? 'CAMERA/MIC' : 'MICROPHONE'} ACCESS DENIED`);
-        } else {
-          callLog('ERROR', `MEDIA ERROR: ${msg}`);
+        setHasVideo(!!conn.video);
+        if (conn.fellBack) {
+          setMediaNote('Camera was not available. This call continues as audio only. No video was signaled.');
+          callLog('WARN', `CAMERA ${conn.cameraError?.code || 'UNAVAILABLE'} — AUDIO ONLY, RING NOT YET SENT`);
         }
-        setCallState('ended');
+      } catch (err) {
+        setPermError(err?.code ? err : { code: 'failed', kind: 'mic', message: err.message });
+        setCallState('permission');
+        callLog('ERROR', `MEDIA NOT STARTED: ${err.code || ''} ${err.message}`);
+        stageLog('MEDIA_PERMISSION', { ok: false, code: err.code || 'failed', kind: err.kind || 'mic' });
         return;
       }
       pcRef.current = pc;
       localStreamRef.current = localStream;
       setupRemoteStream(pc);
-      if (isVideo) attachLocalVideo(localStream);
+      if (localStream.getVideoTracks().length) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
       attachIceLog(pc, startedAt);
       stageLog('TURN_CONFIG', {
@@ -452,27 +461,34 @@ export default function ActiveCall({
       setHasVideo(incomingVideo);
       callLog('INFO', `CALL TYPE: ${incomingVideo ? 'VIDEO' : 'AUDIO'}`);
 
-      callLog('INFO', `REQUESTING ${incomingVideo ? 'CAMERA + MIC' : 'MIC'} ACCESS...`);
-      let pc, localStream;
+      setPermError(null);
+      setCallState('permission');
+      callLog('INFO', 'WAITING FOR PERMISSION BEFORE ANSW');
+      let pc;
+      let localStream;
       try {
-        const conn = await createMediaConnection({ video: incomingVideo });
+        const conn = await createMediaConnection({
+          video: incomingVideo,
+          onWaiting: () => setCallState('permission'),
+        });
         pc = conn.pc;
         localStream = conn.localStream;
-      } catch (err) {
-        const msg = err.message || err.name || '';
-        if (msg.includes('Permission denied') || msg.includes('NotAllowedError') || err.name === 'NotAllowedError') {
-          setPermError(incomingVideo ? 'camera' : 'mic');
-          callLog('ERROR', `${incomingVideo ? 'CAMERA/MIC' : 'MIC'} ACCESS DENIED`);
-        } else {
-          callLog('ERROR', `MEDIA ERROR: ${msg}`);
+        setHasVideo(!!conn.video);
+        if (conn.fellBack) {
+          setMediaNote('Camera was not available. Answering as audio only.');
+          callLog('WARN', `CAMERA ${conn.cameraError?.code || 'UNAVAILABLE'} — ANSWERING AUDIO ONLY, ANSW NOT YET SENT`);
         }
-        setCallState('ended');
+      } catch (err) {
+        setPermError(err?.code ? err : { code: 'failed', kind: 'mic', message: err.message });
+        setCallState('permission');
+        callLog('ERROR', `MEDIA NOT STARTED: ${err.code || ''} ${err.message}`);
+        stageLog('MEDIA_PERMISSION', { ok: false, code: err.code || 'failed', kind: err.kind || 'mic' });
         return;
       }
       pcRef.current = pc;
       localStreamRef.current = localStream;
       setupRemoteStream(pc);
-      if (incomingVideo) attachLocalVideo(localStream);
+      if (localStream.getVideoTracks().length) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
       attachIceLog(pc, startedAt);
       stageLog('TURN_CONFIG', {
@@ -655,16 +671,23 @@ export default function ActiveCall({
           <FiAlertTriangle size={28} className="text-red-400" />
         </div>
         <p className="text-sm font-mono text-red-400 mb-2 text-center">
-          {permError === 'camera' ? 'CAMERA & MICROPHONE' : 'MICROPHONE'} ACCESS DENIED
+          {(permError.kind === 'camera' ? 'CAMERA' : 'MICROPHONE')} {String(permError.code || 'error').toUpperCase()}
         </p>
-        <p className="text-[9px] font-mono text-red-500/60 text-center max-w-[240px] mb-4">
-          Grant {permError === 'camera' ? 'camera and microphone' : 'microphone'} permission in your browser settings and try again.
+        <p className="text-[10px] font-mono text-red-300/80 text-center max-w-[280px] mb-4">
+          {permissionMessage(permError)} No call signal was sent.
         </p>
-        <button onClick={() => onEnd()}
-          className="px-4 py-2 rounded border border-green-900/30 text-green-500 text-[10px] font-mono hover:bg-green-950/30 transition-all"
-          data-testid="call-perm-dismiss">
-          DISMISS
-        </button>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => { setPermError(null); if (isIncoming) answerIncomingCall(); else initiateOutgoingCall(); }}
+            className="min-h-[44px] px-4 py-2 rounded border border-green-600/40 text-green-400 text-[10px] font-mono"
+            data-testid="call-perm-retry">
+            RETRY
+          </button>
+          <button type="button" onClick={() => onEnd()}
+            className="min-h-[44px] px-4 py-2 rounded border border-green-900/30 text-green-500 text-[10px] font-mono"
+            data-testid="call-perm-dismiss">
+            DISMISS
+          </button>
+        </div>
       </div>
     );
   }
@@ -703,7 +726,8 @@ export default function ActiveCall({
                   )}
                 </div>
                 <p className="text-[10px] font-mono text-green-400 animate-pulse">
-                  {callState === 'initiating' && 'TUNING FREQUENCY...'}
+                  {callState === 'permission' && 'WAITING FOR PERMISSION...'}
+                  {callState === 'initiating' && 'PREPARING MEDIA...'}
                   {callState === 'broadcasting' && 'BROADCASTING SIGNAL...'}
                   {callState === 'waiting' && 'SCANNING FOR RESPONSE...'}
                   {callState === 'answering' && 'LOCKING FREQUENCY...'}
@@ -769,7 +793,9 @@ export default function ActiveCall({
             'text-amber-400 animate-pulse'
           }`}>
             {isActuallyConnected && (connectionRoute === 'direct' ? 'CONNECTED — DIRECT P2P' : 'CONNECTED')}
+            {!isActuallyConnected && callState === 'permission' && 'WAITING FOR PERMISSION...'}
             {!isActuallyConnected && callState === 'initiating' && 'PREPARING MEDIA...'}
+            {mediaNote && <span className="block text-amber-200/90 normal-case tracking-normal mt-1">{mediaNote}</span>}
             {!isActuallyConnected && callState === 'broadcasting' && 'BROADCASTING SIGNAL...'}
             {!isActuallyConnected && callState === 'waiting' && 'WAITING FOR ANSWER...'}
             {!isActuallyConnected && callState === 'answering' && 'ANSWERING...'}

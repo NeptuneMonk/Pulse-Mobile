@@ -9,7 +9,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { FiPhone, FiPhoneOff, FiMic, FiMicOff, FiVideo, FiX, FiSearch, FiLock, FiAlertTriangle, FiVoicemail } from 'react-icons/fi';
 import { toast } from 'sonner';
 import { playVoicemailBeep, stopAllTones } from '../phone/callTones';
-import { requestUserMedia, stopMediaStream, permissionHint } from '../phone/mediaPermissions';
+import { preflightMicrophone, requestUserMedia, stopMediaStream, permissionMessage } from '../phone/mediaPermissions';
 import { APP_NAME } from '../config/brand';
 
 function resolveImageUrl(ref) {
@@ -35,7 +35,10 @@ export default function PhoneDialer({
   onSendVoicemail, // (contact, blob) => void — send voicemail as encrypted DM
 }) {
   const [search, setSearch] = useState('');
-  const [micAvailable, setMicAvailable] = useState(null); // null=checking, true/false
+  const [micAvailable, setMicAvailable] = useState(null);
+  const [micPhase, setMicPhase] = useState('waiting');
+  const [micError, setMicError] = useState(null);
+  const [micAttempt, setMicAttempt] = useState(0);
   const [selectedContact, setSelectedContact] = useState(null);
   const [calling, setCalling] = useState(false);
   const [callState, setCallState] = useState('idle'); // idle, checking, ringing, connected, busy, answering_machine, vm_greeting, vm_recording, vm_sending, vm_sent
@@ -53,13 +56,12 @@ export default function PhoneDialer({
   useEffect(() => {
     if (!isOpen) return;
     setMicAvailable(null);
-    requestUserMedia({ video: false })
-      .then((stream) => {
-        stopMediaStream(stream);
-        setMicAvailable(true);
-      })
-      .catch(() => setMicAvailable(false));
-  }, [isOpen]);
+    setMicPhase('waiting');
+    setMicError(null);
+    preflightMicrophone(() => setMicPhase('waiting'))
+      .then(() => { setMicAvailable(true); setMicPhase('granted'); })
+      .catch((err) => { setMicAvailable(false); setMicError(err); setMicPhase('error'); });
+  }, [isOpen, micAttempt]);
 
   // Focus search on open
   useEffect(() => {
@@ -88,7 +90,8 @@ export default function PhoneDialer({
   }, [onCall]);
 
   const leaveVoicemail = useCallback((contact) => {
-    if (!micAvailable) { toast.error(permissionHint({ code: 'denied', message: 'Microphone not available' })); return; }
+    if (micPhase === 'waiting') { toast.error('Still waiting for microphone permission'); return; }
+    if (!micAvailable) { toast.error(permissionMessage(micError)); return; }
     if (!contact.hasKeys) { toast.error('This contact has no encryption key'); return; }
     setSelectedContact(contact);
     setCalling(true);
@@ -98,7 +101,8 @@ export default function PhoneDialer({
 
   // Directly initiate call with a specific type from the contact row
   const startCall = useCallback((contact, callType) => {
-    if (!micAvailable) { toast.error(permissionHint({ code: micAvailable === false ? 'denied' : 'unsupported' })); return; }
+    if (micPhase === 'waiting') { toast.error('Still waiting for microphone permission'); return; }
+    if (!micAvailable) { toast.error(permissionMessage(micError)); return; }
     if (!contact.hasKeys) { toast.error('This contact has no encryption key'); return; }
     setSelectedContact(contact);
     initiateCall(contact, callType);
@@ -122,7 +126,7 @@ export default function PhoneDialer({
   // Start voicemail recording
   const startVmRecording = useCallback(async () => {
     try {
-      const stream = await requestUserMedia({ video: false });
+      const stream = await requestUserMedia({ audio: true, video: false });
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus' : 'audio/webm';
       const recorder = new MediaRecorder(stream, { mimeType });
@@ -161,7 +165,7 @@ export default function PhoneDialer({
         }
       }, maxSec * 1000);
     } catch (e) {
-      toast.error(permissionHint(e));
+      toast.error(permissionMessage(e));
       hangUp();
     }
   }, [recipientSettings, selectedContact, onSendVoicemail, hangUp]);
@@ -202,7 +206,7 @@ export default function PhoneDialer({
             }`} data-testid="phone-mic-status">
               {micAvailable === null ? <FiMic size={10} className="animate-pulse" /> :
                micAvailable ? <FiMic size={10} /> : <FiMicOff size={10} />}
-              {micAvailable === null ? 'CHECKING...' : micAvailable ? 'MIC OK' : 'NO MIC'}
+              {micPhase === 'waiting' ? 'WAITING FOR PERMISSION' : micAvailable ? 'MIC OK' : 'MIC BLOCKED'}
             </div>
             <button onClick={onClose} className="text-green-700 hover:text-green-400 transition-colors"
                     data-testid="phone-close-btn">
@@ -471,11 +475,19 @@ export default function PhoneDialer({
             {/* Footer hint */}
             <div className="px-4 py-2 border-t border-green-900/20">
               <p className="text-[8px] font-mono text-green-800/40 text-center">
-                {micAvailable === false
-                  ? 'MICROPHONE REQUIRED — GRANT PERMISSION IN BROWSER SETTINGS'
-                  : `${filtered.filter(c => c.hasKeys).length} CONTACTS AVAILABLE`
+                {micPhase === 'waiting'
+                  ? 'WAITING FOR MICROPHONE PERMISSION — NO CALL IS PLACED UNTIL YOU CHOOSE'
+                  : micAvailable === false
+                    ? permissionMessage(micError)
+                    : `${filtered.filter(c => c.hasKeys).length} CONTACTS AVAILABLE`
                 }
               </p>
+              {micPhase === 'error' && (
+                <button type="button" onClick={() => setMicAttempt((n) => n + 1)}
+                  className="mt-2 min-h-[44px] px-3 rounded border border-amber-700/40 text-[10px] font-mono text-amber-200">
+                  RETRY MICROPHONE
+                </button>
+              )}
             </div>
           </>
         )}

@@ -7,7 +7,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { FiPhone, FiPhoneOff, FiMic, FiPlay, FiSquare, FiTrash2, FiSave } from 'react-icons/fi';
 import { toast } from 'sonner';
 import { loadSettings, saveSettings, saveGreeting, loadGreeting, clearGreeting } from '../storage/settings';
-import { requestUserMedia, stopMediaStream, permissionHint } from '../phone/mediaPermissions';
+import { requestUserMedia, stopMediaStream, permissionMessage } from '../phone/mediaPermissions';
 
 export default function CallSettings() {
   const [settings, setSettings] = useState(null);
@@ -53,7 +53,7 @@ export default function CallSettings() {
 
   const startRecording = useCallback(async () => {
     try {
-      const stream = await requestUserMedia({ video: false });
+      const stream = await requestUserMedia({ audio: true, video: false });
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus' : 'audio/webm';
       const recorder = new MediaRecorder(stream, { mimeType });
@@ -75,7 +75,7 @@ export default function CallSettings() {
         }
       }, maxSec * 1000);
     } catch (e) {
-      toast.error(permissionHint(e));
+      toast.error(permissionMessage(e));
     }
   }, [settings]);
 

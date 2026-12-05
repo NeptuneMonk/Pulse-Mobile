@@ -17,7 +17,7 @@ import { buildPrivateMessageTransaction } from './p2fk';
 import { buildAndBroadcast } from './txBuilder';
 import { getIceServers } from '../config/ice';
 import { getMempoolWsUrl, addressTxsUrl } from '../config/chain';
-import { requestUserMedia } from '../phone/mediaPermissions';
+import { requestCallMedia } from '../phone/mediaPermissions';
 
 const RING_DUST = 547;   // Dust (leptons) for RING (offer)
 const ANSW_DUST = 548;   // Dust (leptons) for ANSWER
@@ -67,15 +67,21 @@ function decompressSDP(compressed) {
  * @param {object} options - { video: boolean }
  * @returns {{ pc: RTCPeerConnection, localStream: MediaStream }}
  */
-export async function createMediaConnection({ video = false } = {}) {
-  const stream = await requestUserMedia({ video });
+export async function createMediaConnection({ video = false, onWaiting } = {}) {
+  const media = await requestCallMedia({ video, onWaiting });
   const pc = new RTCPeerConnection({ iceServers: getIceServers() });
 
-  for (const track of stream.getTracks()) {
-    pc.addTrack(track, stream);
+  for (const track of media.stream.getTracks()) {
+    pc.addTrack(track, media.stream);
   }
 
-  return { pc, localStream: stream };
+  return {
+    pc,
+    localStream: media.stream,
+    video: media.video,
+    fellBack: !!media.fellBack,
+    cameraError: media.cameraError || null,
+  };
 }
 
 // Keep backward compat alias

@@ -383,7 +383,6 @@ export default function PulseApp() {
                     {scanning && (
                       <QrScanner
                         onResult={saveIdText}
-                        onError={(message) => { toast.error(message || 'Camera unavailable'); setScanning(false); }}
                         onClose={() => setScanning(false)}
                       />
                     )}
