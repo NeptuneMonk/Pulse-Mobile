@@ -14,8 +14,8 @@ import PulseIdCard from '../components/PulseIdCard';
 import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
 import { addCallRecord, updateCallDuration, getCallHistory } from '../phone/callHistory';
-import { getCallLogs, clearCallLogs } from '../phone/callDebugLog';
-import { callLog } from '../phone/callDebugLog';
+import { callLog, stageLog } from '../phone/callDebugLog';
+import CallDebugPanel from '../components/CallDebugPanel';
 import { getChainParams } from '../config/chain';
 import { APP_NAME, APP_TAGLINE, APP_DESCRIPTION } from '../config/brand';
 
@@ -35,7 +35,6 @@ export default function PulseApp() {
   const [pasteId, setPasteId] = useState('');
   const [scanning, setScanning] = useState(false);
   const [displayName, setDisplayName] = useState('');
-  const [logs, setLogs] = useState([]);
   const activeCallRef = useRef(null);
   const incomingRef = useRef(null);
   const contactsRef = useRef([]);
@@ -52,7 +51,6 @@ export default function PulseApp() {
     setContacts(loadContacts());
     setHistory(getCallHistory());
     listVoicemails().then(setVoicemails).catch(() => {});
-    setLogs(getCallLogs().slice(-40).reverse());
   }, []);
 
   useEffect(() => {
@@ -79,6 +77,7 @@ export default function PulseApp() {
     if (!identity) return undefined;
     const monitor = createCallMonitor(identity.address, chain.id, async (signal) => {
       if (signal.type !== 'RING') return;
+      stageLog('RING_OBSERVED', { txid: signal.txid, from: signal.from, dust: signal.dustValue });
       const me = identityRef.current;
       if (!me) return;
       const own = new Set([me.address, me.changeAddress].filter(Boolean));
@@ -333,6 +332,7 @@ export default function PulseApp() {
           {tab === 'call' && (
             <div className="p-4">
               {activeCall ? (
+                <>
                 <ActiveCall
                   contact={activeCall.contact}
                   wif={identity.wif}
@@ -347,6 +347,8 @@ export default function PulseApp() {
                   answeringMachine={activeCall.answeringMachine}
                   onEnd={endCall}
                 />
+                <CallDebugPanel />
+                </>
               ) : (
                 <>
                   <div className="flex items-center justify-between mb-3">
@@ -451,15 +453,7 @@ export default function PulseApp() {
           {tab === 'settings' && (
             <div className="p-4 space-y-4">
               <CallSettings />
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <p className="text-[10px] font-mono text-green-500">CALL DEBUG</p>
-                  <button type="button" onClick={() => { clearCallLogs(); setLogs([]); }} className="text-[9px] font-mono text-green-800">CLEAR</button>
-                </div>
-                <pre className="max-h-48 overflow-auto text-[9px] font-mono text-green-700 whitespace-pre-wrap">
-                  {logs.map((e) => `[${e.level}] ${e.msg}`).join('\n') || 'No log entries.'}
-                </pre>
-              </div>
+              <CallDebugPanel />
             </div>
           )}
         </section>
