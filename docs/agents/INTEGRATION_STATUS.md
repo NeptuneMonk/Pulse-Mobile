@@ -31,7 +31,11 @@ Proven on Elektron: **nothing**. Cthulhu completed real audio and video calls us
 
 ## Security Decisions
 
-No specialist threat model is in the repo. No security change is in this branch. Key backup and permission handling are owner requests and are tracked for the following pull request, not implemented here.
+No specialist threat model is in the repo.
+
+| Source | Recommendation | Evidence | Decision | Reason | Status | Test required | Affected files | Related commit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Owner | Encrypt the signaling key with a passphrase and offer a file and a QR so another browser can restore it. State that the holder of the backup controls the key and its Elek. No server. | The key is a WIF in localStorage. Clearing site data or changing devices loses the Pulse ID and any Elek on that address. | ACCEPT NOW | Owner request. Encryption is Web Crypto PBKDF2-SHA-256 and AES-GCM. It does not touch call signaling. A raw WIF import remains behind an explicit warning. | Done in the key-backup commit | Owner: create a backup, restore it in a second browser profile, confirm the address matches, and confirm a wrong passphrase fails. | `src/storage/keyBackup.js`, `src/components/KeyBackup.js`, `src/components/SignalingKeyStatus.js` | key-backup commit |
 
 ## UX Decisions
 

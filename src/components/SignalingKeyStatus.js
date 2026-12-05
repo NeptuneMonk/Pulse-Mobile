@@ -3,11 +3,11 @@ import { toast } from 'sonner';
 import { getBalance } from '../signaling/chainExplorer';
 import { explorerAddressUrl, formatLeptons, getChainParams } from '../config/chain';
 import { exportWif, importIdentity } from '../storage/keys';
+import KeyBackup from './KeyBackup';
 
 export default function SignalingKeyStatus({ identity, onImported }) {
   const [balance, setBalance] = useState(null);
   const [error, setError] = useState('');
-  const [showKey, setShowKey] = useState(false);
   const [importText, setImportText] = useState('');
   const chain = getChainParams();
 
@@ -42,7 +42,6 @@ export default function SignalingKeyStatus({ identity, onImported }) {
     try {
       const next = importIdentity(importText);
       setImportText('');
-      setShowKey(false);
       onImported(next);
       toast.success('Signaling key imported');
     } catch (e) {
@@ -77,26 +76,26 @@ export default function SignalingKeyStatus({ identity, onImported }) {
       </div>
       {error && <p className="mt-1 text-[9px] font-mono text-red-400/80">{error}</p>}
 
-      <button type="button" onClick={() => setShowKey((v) => !v)}
-        className="mt-3 text-[9px] font-mono text-amber-700 hover:text-amber-400">
-        {showKey ? 'HIDE KEY BACKUP' : 'BACKUP / IMPORT KEY'}
-      </button>
-      {showKey && (
+      <KeyBackup onImported={onImported} />
+      <details className="mt-3">
+        <summary className="text-[9px] font-mono text-amber-700 cursor-pointer min-h-[44px] flex items-center">
+          Unencrypted WIF. Anyone who sees it controls the key and its Elek.
+        </summary>
         <div className="mt-2 space-y-2">
           <button type="button" onClick={() => copy(exportWif(), 'Signaling key')}
-            className="text-[9px] font-mono text-amber-300 underline">
-            Copy WIF (treat this like a password)
+            className="min-h-[44px] text-[9px] font-mono text-amber-300 underline">
+            Copy WIF
           </button>
           <textarea value={importText} onChange={(e) => setImportText(e.target.value)}
             placeholder="Paste a WIF to restore this identity"
             className="w-full h-16 bg-black/50 border border-amber-900/40 rounded p-2 text-[10px] font-mono text-amber-100"
           />
           <button type="button" onClick={doImport} disabled={!importText.trim()}
-            className="px-3 py-1 rounded border border-amber-700/50 text-[10px] font-mono text-amber-200 disabled:opacity-40">
-            IMPORT
+            className="min-h-[44px] px-3 rounded border border-amber-700/50 text-[10px] font-mono text-amber-200 disabled:opacity-40">
+            IMPORT RAW KEY
           </button>
         </div>
-      )}
+      </details>
     </section>
   );
 }

@@ -147,7 +147,9 @@ Broadcasting a signal spends leptons on dust and miner fees. The app generates o
 
 Fund the address with Elektron (Elek) only. A new key has no coins until you send it some. Test calls need enough leptons for a few hundred dust outputs (a compressed audio SDP is a few hundred bytes, 20 bytes per output, 547 or 548 leptons each, plus the fee).
 
-The key is not encrypted at rest. Treat the WIF like a password. Losing it means you cannot decrypt incoming signals to that identity.
+The key is not encrypted at rest. Treat a raw WIF like a password. Losing the key means you cannot decrypt incoming signals to that identity, and any Elek on the address is stuck with it.
+
+The signaling panel can wrap the key in a passphrase (PBKDF2-SHA-256 and AES-GCM, 150,000 iterations) and give you the same text as a download and as a QR code. Restore that text with the passphrase on another browser. Whoever has the backup and the passphrase controls the key and its Elek. There is no recovery service. A wrong passphrase does not reveal the key.
 
 ## Contacts and Pulse IDs
 
