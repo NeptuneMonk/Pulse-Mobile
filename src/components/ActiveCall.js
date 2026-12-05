@@ -21,13 +21,29 @@ import {
   cleanupCall,
   sdpHasVideo,
 } from '../signaling/webrtcPhone';
-import { callLog } from '../phone/callDebugLog';
+import { callLog, stageLog } from '../phone/callDebugLog';
+import { getIceServers } from '../config/ice';
 import { fullscreenSupported, isFullscreen as fullscreenActive, enterFullscreen, exitFullscreen } from '../phone/fullscreen';
 import {
   startDialingTone, stopDialingTone,
   playConnectedTone, playHangupTone,
   stopAllTones,
 } from '../phone/callTones';
+
+function attachIceLog(pc, startedAt) {
+  const seen = {};
+  pc.addEventListener('icecandidate', (event) => {
+    if (!event.candidate) {
+      stageLog('ICE_GATHERING_COMPLETE', { counts: seen, elapsedMs: Date.now() - startedAt });
+      return;
+    }
+    const typ = event.candidate.type || 'other';
+    seen[typ] = (seen[typ] || 0) + 1;
+    if (seen[typ] === 1) {
+      stageLog('ICE_CANDIDATE_TYPE', { typ, elapsedMs: Date.now() - startedAt });
+    }
+  });
+}
 
 function resolveImageUrl(ref) {
   if (!ref) return null;
@@ -268,8 +284,10 @@ export default function ActiveCall({
   const initiateOutgoingCall = useCallback(async () => {
     const target = contact.urn || contact.address?.slice(0, 12);
     const isVideo = callType === 'video';
+    const startedAt = Date.now();
     callLog('INFO', '═══════════════════════════════════════');
     callLog('INFO', `OUTGOING ${isVideo ? 'VIDEO' : 'AUDIO'} CALL TO @${target}`, { address: contact.address, network });
+    stageLog('CALL_START', { direction: 'outgoing', video: isVideo, peer: contact.address });
 
     try {
       setCallState('initiating');
@@ -296,10 +314,21 @@ export default function ActiveCall({
       setupRemoteStream(pc);
       if (isVideo) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
+      attachIceLog(pc, startedAt);
+      stageLog('TURN_CONFIG', {
+        servers: getIceServers().map((server) => server.urls),
+        elapsedMs: Date.now() - startedAt,
+      });
 
       callLog('SDP', 'CREATING SDP OFFER...');
       const offerSDP = await createOffer(pc);
       callLog('SDP', `OFFER READY — ${offerSDP.length} bytes`);
+      stageLog('RING_CREATED', {
+        bytes: offerSDP.length,
+        candidates: (offerSDP.match(/a=candidate/g) || []).length,
+        relay: offerSDP.includes(' typ relay') || offerSDP.includes('relay'),
+        elapsedMs: Date.now() - startedAt,
+      });
 
       // Log ICE candidates for debugging
       const candidateCount = (offerSDP.match(/a=candidate/g) || []).length;
@@ -308,11 +337,18 @@ export default function ActiveCall({
 
       setCallState('broadcasting');
       callLog('TX', 'ENCRYPTING AND BROADCASTING RING VIA ELEKTRON MEMPOOL...');
-      const ringResult = await broadcastRing(
-        contact.address, contact.pkx, contact.pky,
-        offerSDP, wif, userAddress, userPKX, userPKY, network
-      );
+      let ringResult;
+      try {
+        ringResult = await broadcastRing(
+          contact.address, contact.pkx, contact.pky,
+          offerSDP, wif, userAddress, userPKX, userPKY, network
+        );
+      } catch (broadcastError) {
+        stageLog('RING_BROADCAST', { ok: false, error: broadcastError.message, elapsedMs: Date.now() - startedAt });
+        throw broadcastError;
+      }
       callLog('TX', 'RING BROADCAST SUCCESS', { txid: ringResult?.txid });
+      stageLog('RING_BROADCAST', { ok: true, txid: ringResult?.txid || null, elapsedMs: Date.now() - startedAt });
 
       setCallState('waiting');
 
@@ -329,9 +365,11 @@ export default function ActiveCall({
           }
           try {
             callLog('RX', 'ANSW DETECTED IN MEMPOOL — DECRYPTING...');
+            stageLog('ANSW_OBSERVED', { txid: signal.txid, from: signal.from, elapsedMs: Date.now() - startedAt });
             const decrypted = await decryptCallSignal(signal, privateKeyBytes);
             if (decrypted?.type === 'ANSW') {
               callLog('SDP', `ANSW DECRYPTED — ${decrypted.sdp.length} bytes`);
+              stageLog('ANSW_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
               answerAppliedRef.current = true;
               await applyAnswer(pc, decrypted.sdp);
               setCallState('connecting');
@@ -354,21 +392,27 @@ export default function ActiveCall({
           setCallState('connected');
           setConnectionRoute('direct');
           callLog('INFO', `DIRECT P2P ${isVideo ? 'VIDEO' : 'AUDIO'} LINK ESTABLISHED`);
+          stageLog('WEBRTC_CONNECTED', { connection: s, elapsedMs: Date.now() - startedAt });
+        } else {
+          stageLog('PEER_CONNECTION', { connection: s, elapsedMs: Date.now() - startedAt });
         }
       };
 
       pc.oniceconnectionstatechange = () => {
         callLog('ICE', `ICE STATE: ${pc.iceConnectionState}`);
+        stageLog('ICE_STATE', { ice: pc.iceConnectionState, elapsedMs: Date.now() - startedAt });
       };
 
       const thisPC = pc;
       setTimeout(() => {
         if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
         callLog('WARN', 'NO ANSWER AFTER 90 SECONDS');
+        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt });
         hangUp();
       }, 90000);
 
     } catch (e) {
+      stageLog('CALL_FAILED', { direction: 'outgoing', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `OUTGOING CALL FAILED: ${e.message}`);
       setCallState('ended');
     }
@@ -378,8 +422,10 @@ export default function ActiveCall({
   const answerIncomingCall = useCallback(async () => {
     if (!incomingSignal) return;
     const caller = contact.urn || contact.address?.slice(0, 12);
+    const startedAt = Date.now();
     callLog('INFO', '═══════════════════════════════════════');
     callLog('INFO', `INCOMING CALL FROM @${caller} VIA ELEKTRON MEMPOOL`, { address: contact.address, network });
+    stageLog('CALL_START', { direction: 'incoming', peer: contact.address });
 
     try {
       setCallState('answering');
@@ -395,6 +441,7 @@ export default function ActiveCall({
           return;
         }
         callLog('SDP', `RING DECRYPTED — ${decrypted.sdp.length} bytes`);
+        stageLog('RING_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
         offerSDP = decrypted.sdp;
         incomingVideo = sdpHasVideo(decrypted.sdp);
         replyAddress = decrypted.callerAddress || contact.address;
@@ -427,9 +474,20 @@ export default function ActiveCall({
       setupRemoteStream(pc);
       if (incomingVideo) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
+      attachIceLog(pc, startedAt);
+      stageLog('TURN_CONFIG', {
+        servers: getIceServers().map((server) => server.urls),
+        elapsedMs: Date.now() - startedAt,
+      });
 
       const answerSDP = await createAnswer(pc, offerSDP);
       callLog('SDP', `ANSWER READY — ${answerSDP.length} bytes`);
+      stageLog('ANSW_CREATED', {
+        bytes: answerSDP.length,
+        candidates: (answerSDP.match(/a=candidate/g) || []).length,
+        relay: answerSDP.includes('relay'),
+        elapsedMs: Date.now() - startedAt,
+      });
 
       // Log ICE candidates in the SDP for debugging
       const candidateCount = (answerSDP.match(/a=candidate/g) || []).length;
@@ -443,11 +501,15 @@ export default function ActiveCall({
           setCallState('connected');
           setConnectionRoute('direct');
           callLog('INFO', `DIRECT P2P ${incomingVideo ? 'VIDEO' : 'AUDIO'} LINK ESTABLISHED`);
+          stageLog('WEBRTC_CONNECTED', { connection: s, elapsedMs: Date.now() - startedAt });
+        } else {
+          stageLog('PEER_CONNECTION', { connection: s, elapsedMs: Date.now() - startedAt });
         }
       };
 
       pc.oniceconnectionstatechange = () => {
         callLog('ICE', `ICE STATE: ${pc.iceConnectionState}`);
+        stageLog('ICE_STATE', { ice: pc.iceConnectionState, elapsedMs: Date.now() - startedAt });
       };
 
       if (!replyPKX || !replyPKY) {
@@ -459,10 +521,12 @@ export default function ActiveCall({
       try {
         const answResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, answerSDP, wif, network);
         callLog('TX', 'ANSW BROADCAST SUCCESS', { txid: answResult?.txid });
+        stageLog('ANSW_BROADCAST', { ok: true, txid: answResult?.txid || null, elapsedMs: Date.now() - startedAt });
         setCallState('connecting');
       } catch (e) {
         const msg = e.message || '';
-        callLog('ERROR', `ANSW BROADCAST FAILED: ${msg}`);
+          callLog('ERROR', `ANSW BROADCAST FAILED: ${msg}`);
+          stageLog('ANSW_BROADCAST', { ok: false, error: msg, elapsedMs: Date.now() - startedAt });
         if (msg.includes('pending') || msg.includes('fee_too_low') || msg.includes('confirm') || msg.includes('Try again')) {
           callLog('WARN', 'RETRYING IN 3 SECONDS...');
           await new Promise(r => setTimeout(r, 3000));
@@ -483,6 +547,7 @@ export default function ActiveCall({
       }, 90000);
 
     } catch (e) {
+      stageLog('CALL_FAILED', { direction: 'incoming', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `INCOMING CALL FAILED: ${e.message}`);
       setCallState('ended');
     }
@@ -501,6 +566,7 @@ export default function ActiveCall({
     if (hungUpRef.current) return;
     hungUpRef.current = true;
     callLog('INFO', `HANGUP — ${Math.floor(duration / 60)}m ${duration % 60}s`);
+    stageLog('CALL_END', { durationSec: duration });
     if (monitorRef.current) monitorRef.current.disconnect();
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     if (analyserRef.current?.ctx) analyserRef.current.ctx.close().catch(() => {});

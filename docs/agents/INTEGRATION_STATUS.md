@@ -1,0 +1,75 @@
+# Integration status
+
+Lead decision log for Pulse Mobile. Specialist reports, when they exist, are advisory. The owner has final authority. This file is the record of what the lead accepted.
+
+No file under `docs/agents/` other than this log, its README, and `STAGE2_TEST_PLAN.md` is in the repository yet. `ELEKTRON_INTEGRATION.md`, `THREAT_MODEL.md`, and `UX_REVIEW.md` have not been written.
+
+## Current Build Status
+
+- App root: `NeptuneMonk/Pulse-Mobile` at commit history through merged PR #1 (`e61649e`), plus this branch.
+- `npm ci` and `CI=true npm run build` succeeded on this branch after the call-log instrumentation. The production bundle is prefixed `/Pulse-Mobile/`.
+- GitHub Pages workflow: `.github/workflows/pages.yml`.
+- Latest run on `main` before this branch: [run 47269146536](https://github.com/NeptuneMonk/Pulse-Mobile/actions/runs/47269146536). Attempt 1 failed with a 404 from `actions/deploy-pages` because Pages was not enabled. The owner enabled Pages with source GitHub Actions. Attempt 2 completed with conclusion **success** (updated 2026-12-04). There is no remaining Pages failure in the workflow file from that run.
+- Deployment commit on this branch moves `actions/checkout`, `actions/setup-node`, `actions/upload-pages-artifact`, and `actions/deploy-pages` to v5 so those actions run on Node 24. Node 20 actions are deprecated. The site build uses Node 22. This has not been executed on GitHub yet; it runs when this change reaches `main`.
+
+## Current Protocol Status
+
+Implemented in the client, copied from the Cthulhu phone path, and not redesigned:
+
+1. Caller creates an SDP offer, compresses it, encrypts it with ECIES, and broadcasts a P2FK transaction with dust **547** leptons (`RING:`).
+2. Recipient polls the Elektron explorer, decrypts a RING addressed to them, creates an SDP answer, encrypts it, and broadcasts dust **548** (`ANSW:`).
+3. Caller decrypts the answer, applies it, and completes WebRTC.
+
+Proven on Elektron: **nothing**. Cthulhu completed real audio and video calls using Bitcoin testnet mempool signaling. Pulse Mobile has not had a two-device Elektron call. Do not treat a successful production build as proof of mempool signaling or of WebRTC.
+
+## Elektron Integration Decisions
+
+| Source | Recommendation | Evidence | Decision | Reason | Status | Test required | Affected files | Related commit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Lead, reading `kutlusoy/elektron-net` `src/policy/policy.cpp` and `policy.h` | Keep RING 547 and ANSW 548. Do not change dust values before a relay test. | `GetDustThreshold` documents 546 leptons for a standard P2PKH output at `DUST_RELAY_TX_FEE` 3000 lep/kvB. `IsDust` is strict `<`. 547 and 548 are above that default. `MAX_DUST_OUTPUTS_PER_TX` is 1 and applies only to outputs below the dust threshold. `DEFAULT_MIN_RELAY_TX_FEE` is 100 lep/kvB. The app targets about 3 lep/vB. | TEST FIRST | A higher node `-dustrelayfee` would classify 547 as dust and then reject a multi-output RING (`reason = dust`). That is not the default. Changing dust without a rejected txid would abandon the known Bitcoin-testnet behavior. | Open | Stage 2 broadcast. Paste the txid or the exact reject reason. | `src/signaling/webrtcPhone.js` | none (no protocol edit) |
+| Lead, probing `https://mempool.elektron-net.org` on 2026-12-05 | Confirm the public explorer shows unconfirmed address transactions. | `GET /api/mempool` returned count 0. `GET /api/address/:addr/txs/mempool` returned HTTP 404. `GET /api/address/:addr/txs` returned 10 transactions, all `status.confirmed: true`, for a coinbase address while the mempool was empty. `GET /api/v1/ws` was 404 at extraction. The mempool.space API this explorer forks lists mempool transactions first on `/address/:addr/txs`. That was **not observed**, because no unconfirmed transaction was available. | TEST FIRST | Stage 2 depends on the monitor, which skips `status.confirmed === true`. If unconfirmed RINGs are absent from `/txs`, the recipient will never see them. | Open | Broadcast a RING and, within a few seconds, fetch `/api/address/<recipient>/txs` and confirm a `confirmed: false` entry with dust 547. | `src/signaling/webrtcPhone.js`, `src/config/chain.js` | none |
+
+## Security Decisions
+
+No specialist threat model is in the repo. No security change is in this branch. Key backup and permission handling are owner requests and are tracked for the following pull request, not implemented here.
+
+## UX Decisions
+
+No specialist UX review is in the repo. This branch adds a call log the owner can copy or export. It does not change screens for backup, public profile, or permission prompts. Those are the next pull request.
+
+| Source | Recommendation | Evidence | Decision | Reason | Status | Test required | Affected files | Related commit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Owner, this run | Capture Stage 2–4 events and make the log exportable. | Existing `callLog` already stored timestamped lines. It did not name every checklist event, and Settings showed only the last 40 lines without copy or download. | ACCEPT NOW | Logging and a viewer do not change SDP, encryption, or transactions. The owner needs the log to paste back real-device results. | Done in the instrumentation commit | Owner paste of a log after Stage 2. | `src/phone/callDebugLog.js`, `src/components/CallDebugPanel.js`, `src/components/ActiveCall.js`, `src/pages/PulseApp.js` | instrumentation commit on this branch |
+
+## Awaiting Tests
+
+- Stage 2: RING reaches the public mempool and the other device observes and decrypts it; ANSW does the same in reverse. Plan: `STAGE2_TEST_PLAN.md`.
+- Whether `/api/address/:addr/txs` includes `confirmed: false` mempool transactions.
+- Whether a many-output 547/548 transaction is accepted by Elektron relay (dust and standardness).
+- Stage 3 audio and Stage 4 video on two real devices. Not run here.
+
+## Deferred Work
+
+- Fee and eviction experiments (Stage 7) until Stage 2 has a txid.
+- Direct Elektron mobile-node integration (Stage 8). The web app uses the public REST explorer.
+- On-chain public profile via a new P2FK message. Owner asked for optional public contact info. The least invasive design is fields inside the Pulse ID QR and the local address book. An on-chain copy would be a new transaction type and must be TEST FIRST, not mixed into RING/ANSW. Scheduled for the following pull request as a deferred publish path, with the QR/address-book path implemented there.
+
+## Rejected Recommendations
+
+None. No specialist report has recommended a protocol change.
+
+## Real-World Test Results
+
+None. This environment cannot place a two-device Elektron call. Do not invent timings, txids, or ICE results.
+
+## Current Known Issues
+
+- Public explorer websocket `GET /api/v1/ws` returns 404. The app polls.
+- `GET /api/address/:addr/txs/mempool` returns 404. The monitor uses `/api/address/:addr/txs` and ignores confirmed transactions. Unconfirmed inclusion is unproven while the mempool is empty.
+- Signaling dust sits 1 and 2 leptons above the documented 546-lepton P2PKH dust threshold. A node with a higher dust fee would reject a multi-output signal. Not observed.
+- Pages attempt 1 failed only because Pages was disabled. Attempt 2 succeeded. The Node 20 action warning is addressed on this branch and is not yet deployed.
+- No live audio or video proof on Elektron.
+
+## Next Milestone
+
+Stage 2. The owner runs `docs/agents/STAGE2_TEST_PLAN.md` on two devices and pastes both call logs. Do not change RING/ANSW, compression, ECIES, or transaction construction unless that test returns a specific reject reason.

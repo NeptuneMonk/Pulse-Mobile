@@ -9,7 +9,7 @@ const MAX_ENTRIES = 500;
 
 /**
  * Add a log entry.
- * @param {string} level - 'INFO' | 'WARN' | 'ERROR' | 'TX' | 'RX' | 'ICE' | 'SDP'
+ * @param {string} level - 'INFO' | 'WARN' | 'ERROR' | 'TX' | 'RX' | 'ICE' | 'SDP' | 'STAGE'
  * @param {string} message - Human-readable message
  * @param {object} [data] - Optional structured data (will be JSON stringified)
  */
@@ -57,8 +57,26 @@ export function clearCallLogs() {
 export function exportCallLogs() {
   const entries = getCallLogs();
   return entries.map(e => {
-    const time = e.ts.split('T')[1]?.slice(0, 12) || e.ts;
+    const time = e.ts || '';
     const dataStr = e.data ? ` | ${e.data}` : '';
     return `[${time}] [${e.level}] ${e.msg}${dataStr}`;
   }).join('\n');
+}
+
+/** Named Stage 2–4 event. Does not change call behavior. */
+export function stageLog(event, data = null) {
+  callLog('STAGE', event, data);
+}
+
+export function downloadCallLogs() {
+  const text = exportCallLogs() || 'No call log entries.';
+  const blob = new Blob([text], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'pulse-mobile-call-log.txt';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }

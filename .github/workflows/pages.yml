@@ -7,6 +7,8 @@ name: Deploy Pulse Mobile to GitHub Pages
 #
 # Published URL: https://neptunemonk.github.io/Pulse-Mobile/
 # Asset base path: /Pulse-Mobile  (matches package.json "homepage")
+# Action majors are v5 so the workflow runs on Node 24. Node 20 actions are deprecated.
+# The app itself is built with Node 22.
 
 on:
   push:
@@ -29,10 +31,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - name: Build
@@ -45,8 +47,8 @@ jobs:
           REACT_APP_TURN_URL: ${{ vars.REACT_APP_TURN_URL }}
           REACT_APP_TURN_USERNAME: ${{ vars.REACT_APP_TURN_USERNAME }}
           REACT_APP_TURN_PASSWORD: ${{ vars.REACT_APP_TURN_PASSWORD }}
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: build
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

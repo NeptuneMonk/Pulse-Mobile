@@ -189,3 +189,7 @@ Copy `env.example` to `.env` to override the explorer or TURN servers. Restart t
 - [Extraction report](docs/EXTRACTION_REPORT.md)
 - [Dependency map](docs/DEPENDENCY_MAP.md)
 - [Migration log](docs/MIGRATION_LOG.md)
+- [Integration status](docs/agents/INTEGRATION_STATUS.md) — lead decisions, known issues, next milestone
+- [Stage 2 test plan](docs/agents/STAGE2_TEST_PLAN.md) — two-device Elektron RING/ANSW steps
+
+The call screen and Settings include a call log with copy and export. After a real call, paste that log back. Nothing in that log has been filled from a live Elektron call yet.
