@@ -131,7 +131,7 @@ The SDP is encrypted with the same ECIES construction Cthulhu used for SUP priva
 
 ## WebRTC and TURN
 
-`src/config/ice.js` always includes Google STUN (`stun.l.google.com` and the two extra Google servers) plus `stun.stunprotocol.org`. TURN defaults to the same public Open Relay endpoints the Cthulhu phone used, so calls that need a relay still have one. Override them at build time:
+`src/config/ice.js` includes Google STUN (`stun.l.google.com` and the two extra Google servers). TURN is added only when `REACT_APP_TURN_URL` is set. There is no built-in public TURN server. Override them at build time:
 
 ```
 REACT_APP_TURN_URL=turn:example:3478
