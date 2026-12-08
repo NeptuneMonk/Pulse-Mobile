@@ -109,6 +109,7 @@ export default function ActiveCall({
   const startedRef = useRef(false);
   const containerRef = useRef(null);
   const answerAppliedRef = useRef(false);
+  const callTimersRef = useRef([]);
   const [connectionRoute, setConnectionRoute] = useState('');
   const amStartedRef = useRef(false);
   const hangUpRef = useRef(() => {});
@@ -386,6 +387,7 @@ export default function ActiveCall({
       callLog('TX', 'RING BROADCAST SUCCESS', { txid: ringResult?.txid });
       stageLog('RING_BROADCAST', { ok: true, txid: ringResult?.txid || null, elapsedMs: Date.now() - startedAt });
 
+      if (hungUpRef.current) return;
       setCallState('waiting');
 
       // ── ANSWER MONITORING ───────────────────────────────────────
@@ -398,6 +400,11 @@ export default function ActiveCall({
         const signalAddrs = [signal.from, ...(signal.inputAddresses || [])];
         if (signalAddrs.includes(userAddress)) return;
         if (signal.type === 'ANSW') {
+          if (hungUpRef.current) {
+            stageLog('MONITOR_TX', { txid: signal.txid, type: 'ANSW', reason: 'stale' });
+            callLog('WARN', 'stale ANSW ignored');
+            return;
+          }
           if (answerAppliedRef.current) {
             stageLog('MONITOR_TX', { txid: signal.txid, type: 'ANSW', reason: 'answer already applied' });
             callLog('WARN', 'answer already applied');
@@ -413,8 +420,14 @@ export default function ActiveCall({
               callLog('SDP', `ANSW DECRYPTED — ${decrypted.sdp.length} bytes`);
               stageLog('ANSW_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
               stageLog('MONITOR_DECRYPT', { txid: signal.txid, type: 'ANSW', ok: true });
+              if (hungUpRef.current) {
+                stageLog('MONITOR_TX', { txid: signal.txid, type: 'ANSW', reason: 'stale' });
+                callLog('WARN', 'stale ANSW ignored');
+                return;
+              }
               appliedRemote = true;
               await applyAnswer(pc, decrypted.sdp);
+              if (hungUpRef.current) return;
               setCallState('connecting');
               callLog('ICE', 'REMOTE SDP APPLIED — ICE IN PROGRESS');
             } else {
@@ -441,6 +454,11 @@ export default function ActiveCall({
         ownInputAddresses: [userAddress, getChangeAddress(wif)].filter(Boolean),
       });
       monitorRef.current = monitor;
+      if (hungUpRef.current) {
+        monitor.disconnect();
+        monitorRef.current = null;
+        return;
+      }
       monitor.connect();
 
       pc.onconnectionstatechange = () => {
@@ -462,12 +480,12 @@ export default function ActiveCall({
       };
 
       const thisPC = pc;
-      setTimeout(() => {
+      callTimersRef.current.push(setTimeout(() => {
         if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
         callLog('WARN', `NO ANSWER AFTER ${CALLER_NO_ANSWER_MS / 1000} SECONDS`);
         stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'no-answer', limitMs: CALLER_NO_ANSWER_MS });
         hangUp('no-answer');
-      }, CALLER_NO_ANSWER_MS);
+      }, CALLER_NO_ANSWER_MS));
 
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'outgoing', error: e.message, elapsedMs: Date.now() - startedAt });
@@ -630,12 +648,12 @@ export default function ActiveCall({
       }
 
       const thisPC = pc;
-      setTimeout(() => {
+      callTimersRef.current.push(setTimeout(() => {
         if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
         callLog('WARN', 'CONNECTION TIMEOUT 90s');
         stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'connection-timeout' });
         hangUp('connection-timeout');
-      }, 90000);
+      }, 90000));
 
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'incoming', error: e.message, elapsedMs: Date.now() - startedAt });
@@ -659,7 +677,13 @@ export default function ActiveCall({
     const why = typeof reason === 'string' && reason ? reason : 'user';
     callLog('INFO', `HANGUP — ${Math.floor(duration / 60)}m ${duration % 60}s — ${why}`);
     stageLog('CALL_END', { durationSec: duration, reason: why });
-    if (monitorRef.current) monitorRef.current.disconnect();
+    stageLog('UI_RESET', { reason: why, surface: 'call' });
+    callTimersRef.current.forEach((id) => clearTimeout(id));
+    callTimersRef.current = [];
+    if (monitorRef.current) {
+      monitorRef.current.disconnect();
+      monitorRef.current = null;
+    }
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     if (analyserRef.current?.ctx) analyserRef.current.ctx.close().catch(() => {});
     cleanupCall(pcRef.current, localStreamRef.current);
