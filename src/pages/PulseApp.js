@@ -197,7 +197,10 @@ export default function PulseApp() {
 
       setIncoming({ signal, callerInfo });
       callLog('INFO', `Incoming call from ${callerInfo.urn}`);
-    }, { logActivity: true });
+    }, {
+      logActivity: true,
+      ownInputAddresses: [identity.address, identity.changeAddress].filter(Boolean),
+    });
     monitor.connect();
     return () => monitor.disconnect();
   }, [identity, chain.id, findContact, refreshLists]);

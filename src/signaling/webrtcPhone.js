@@ -24,6 +24,17 @@ import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
 const RING_DUST = 547;   // Dust (leptons) for RING (offer)
 const ANSW_DUST = 548;   // Dust (leptons) for ANSWER
 
+/** Txids this page broadcast. Used so a sender does not ring on their own signal. */
+const outboundTxids = new Set();
+
+export function rememberOutboundTxid(txid) {
+  if (txid) outboundTxids.add(txid);
+}
+
+function isOutboundTxid(txid) {
+  return outboundTxids.has(txid);
+}
+
 /**
  * Compress an SDP string for on-chain embedding.
  * Audio-only SDPs are typically 2-4KB. We strip unnecessary lines
@@ -188,6 +199,7 @@ export async function broadcastRing(recipientAddress, pkx, pky, sdpOffer, wif, c
     [],
     txData.taxInsertIndex,
   );
+  if (result?.txid) rememberOutboundTxid(result.txid);
   return result;
 }
 
@@ -210,6 +222,7 @@ export async function broadcastAnswer(callerAddress, pkx, pky, sdpAnswer, wif, n
     [],
     txData.taxInsertIndex,
   );
+  if (result?.txid) rememberOutboundTxid(result.txid);
   return result;
 }
 
@@ -372,6 +385,21 @@ function outputValueToUs(tx, myAddress) {
   return sum;
 }
 
+function txInputAddresses(tx) {
+  return (tx?.vin || []).map((input) => input?.prevout?.scriptpubkey_address).filter(Boolean);
+}
+
+/**
+ * True when this page spent the tx or the tx spends our signaling address
+ * (or another address we passed in, such as change). The sender dust output
+ * still pays 547/548 to our signaling address; that is not a call to us.
+ */
+function isSelfSentTx(tx, myAddress, ownInputAddresses) {
+  if (isOutboundTxid(tx?.txid)) return true;
+  const own = new Set([myAddress, ...(ownInputAddresses || [])].filter(Boolean));
+  return txInputAddresses(tx).some((addr) => own.has(addr));
+}
+
 function paysUsSignalDust(tx, myAddress) {
   return (tx?.vout || []).some((out) => (
     out?.scriptpubkey_address === myAddress
@@ -445,14 +473,17 @@ function classifyWatchedTx(tx, myAddress, firstSeenMs, acceptRecentConfirmed) {
  * @param {string} myAddress - User's Bitcoin address
  * @param {string} network - Network name
  * @param {function} onSignal - Callback: ({ type, secData, from, txid }) => void
- * @param {{ logActivity?: boolean }} [options] - logActivity writes background
- *   monitor lines even when no call is on screen. Only the app-open watcher
- *   sets this, so a second in-call watcher does not double-log every poll.
+ * @param {{ logActivity?: boolean, ownInputAddresses?: string[] }} [options]
+ *   logActivity writes background monitor lines even when no call is on screen.
+ *   ownInputAddresses are extra addresses we spend from (the change address).
+ *   An input from our signaling address or from that list, or a txid we just
+ *   broadcast, is logged as self-sent and not delivered.
  * @returns {{ connect, disconnect }}
  */
 export function createCallMonitor(myAddress, network, onSignal, options = {}) {
   void network;
   const logActivity = options.logActivity === true;
+  const ownInputAddresses = options.ownInputAddresses || [];
   const wsUrl = getMempoolWsUrl();
   const seenTxids = new Set();
   const firstSeenMs = new Map();
@@ -467,6 +498,24 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
     if (seenTxids.has(tx.txid)) return 'already-seen';
     if (!firstSeenMs.has(tx.txid)) firstSeenMs.set(tx.txid, Date.now());
     seenTxids.add(tx.txid);
+
+    if (isSelfSentTx(tx, myAddress, ownInputAddresses)) {
+      if (logActivity) {
+        const blockTime = Number.isFinite(Number(tx?.status?.block_time))
+          ? Number(tx.status.block_time)
+          : null;
+        stageLog('MONITOR_TX', {
+          txid: tx.txid,
+          confirmed: !!tx?.status?.confirmed,
+          blockTime,
+          ageSec: watchedTxAgeSec(tx, firstSeenMs),
+          outputValue: outputValueToUs(tx, myAddress),
+          reason: 'self-sent',
+          via,
+        });
+      }
+      return 'new';
+    }
 
     const acceptRecentConfirmed = loadSettings().accept_recent_confirmed === true;
     const { fields, signal } = classifyWatchedTx(

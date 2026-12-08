@@ -24,6 +24,7 @@ import {
 import { callLog, stageLog } from '../phone/callDebugLog';
 import { getIceServers } from '../config/ice';
 import { permissionMessage } from '../phone/mediaPermissions';
+import { getChangeAddress } from '../signaling/txBuilder';
 import { fullscreenSupported, isFullscreen as fullscreenActive, enterFullscreen, exitFullscreen } from '../phone/fullscreen';
 import {
   startDialingTone, stopDialingTone,
@@ -404,6 +405,8 @@ export default function ActiveCall({
             answerAppliedRef.current = false;
           }
         }
+      }, {
+        ownInputAddresses: [userAddress, getChangeAddress(wif)].filter(Boolean),
       });
       monitorRef.current = monitor;
       monitor.connect();
