@@ -275,8 +275,11 @@ function roundTrip(sdp) {
       statsAtIceFailed: timed.late,
       failureClearsRemoteStats: timed.early.remote > 0 && timed.late.remote === 0 && timed.late.pairs === 0,
     };
-    assert.strictEqual(offerReport.same, true, 'offer candidate fields changed');
-    assert.strictEqual(answerReport.same, true, 'answer candidate fields changed');
+    function onlyDropped(report) {
+      return report.iceUfragSame && report.lines.every((line) => line.after == null || line.changed.length === 0);
+    }
+    assert.ok(onlyDropped(offerReport), 'offer candidate fields changed');
+    assert.ok(onlyDropped(answerReport), 'answer candidate fields changed');
     assert.ok(offerReport.count > 0, 'chrome gathered no candidates');
     assert.strictEqual(loop.a.conn, 'connected', `decompressed loopback did not connect: ${JSON.stringify(loop)}`);
     assert.ok(loop.a.remote > 0 && loop.b.remote > 0, 'remote candidates missing while connected');

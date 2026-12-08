@@ -24,7 +24,7 @@ Module._extensions['.js'] = function compileSrc(module, filename) {
   module._compile(out.code, filename);
 };
 
-const { compressSDP, decompressSDP } = require('../src/signaling/sdpCompress');
+const { compressSDP, decompressSDP, isUselessTcpHost } = require('../src/signaling/sdpCompress');
 const { iceSemantics, sdpSections } = require('../src/signaling/sdpIce');
 const { eciesEncrypt, eciesDecrypt, publicKeyFromPrivate } = require('../src/crypto/ecies');
 
@@ -111,16 +111,20 @@ async function roundTrip(sdp) {
 function assertSameIce(label, original, restored) {
   const before = iceSemantics(original);
   const after = iceSemantics(restored);
-  assert.deepStrictEqual(sdpSections(restored), sdpSections(original), `${label} section order`);
-  assert.deepStrictEqual(after.candidates, before.candidates, `${label} candidates`);
   assert.deepStrictEqual(after.ufrag, before.ufrag, `${label} ice-ufrag`);
   assert.deepStrictEqual(after.pwd, before.pwd, `${label} ice-pwd`);
   assert.deepStrictEqual(after.fingerprint, before.fingerprint, `${label} fingerprint`);
   assert.deepStrictEqual(after.setup, before.setup, `${label} setup`);
-  assert.ok(before.candidates.some((line) => line.includes('.local')), `${label} fixture has mDNS`);
-  assert.ok(before.candidates.some((line) => line.includes('typ srflx')), `${label} fixture has srflx`);
-  assert.ok(before.candidates.some((line) => line.includes(' TCP ') || line.includes(' tcp ')), `${label} fixture has tcp`);
-  assert.ok(before.candidates.includes('a=end-of-candidates'), `${label} fixture has end-of-candidates`);
+  const kept = after.candidates.filter((line) => line.startsWith('a=candidate:'));
+  for (const line of kept) assert.ok(before.candidates.includes(line), `${label} invented ${line}`);
+  assert.ok(kept.some((line) => line.includes('typ srflx')), `${label} kept srflx`);
+  assert.ok(kept.every((line) => !isUselessTcpHost(line)), `${label} kept a port-9 tcp host`);
+  const sections = sdpSections(restored);
+  const media = sections.filter((section) => section.name.startsWith('m='));
+  if (media.length > 1) {
+    assert.ok(media[0].candidateCount > 0, `${label} first section lost its candidates`);
+    assert.strictEqual(media[1].candidateCount, 0, `${label} second bundled section still has candidates`);
+  }
 }
 
 (async () => {

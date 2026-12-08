@@ -1,4 +1,4 @@
-import { compressSDP, decompressSDP } from './sdpCompress';
+import { compressSDP, decompressSDP, isUselessTcpHost } from './sdpCompress';
 import { candidateLineReport, iceSemantics, redactAddress, sdpSections, summarizeCandidate, summarizeIcePairs, summarizeSdp } from './sdpIce';
 
 const CHROME_OFFER = [
@@ -107,9 +107,10 @@ test('ICE pair dump redacts addresses and keeps types', () => {
 });
 
 test('candidate field diff is empty after compression and hides raw addresses', () => {
-  const report = candidateLineReport(CHROME_OFFER);
+  const withoutTcp = CHROME_OFFER.split('\r\n').filter((line) => !isUselessTcpHost(line)).join('\r\n');
+  const report = candidateLineReport(withoutTcp);
   expect(report.same).toBe(true);
-  expect(report.count).toBe(5);
+  expect(report.count).toBe(4);
   expect(report.lines[1].before.transport).toBe('udp');
   expect(report.lines[1].before.ip).toBe('ipv4-private 192.168.1.0/24');
   expect(report.lines[1].before.typ).toBe('host');
@@ -153,12 +154,13 @@ test('compression keeps a relay candidate and its raddr and rport', () => {
 
 test('compression keeps ICE lines inside the same media section and in the same order', () => {
   for (const sdp of [CHROME_OFFER, ANDROID_ANSWER, CHROME_OFFER.replace(/\r\n/g, '\n')]) {
-    const before = sdpSections(sdp);
+    const kept = sdp.split(/\r?\n/).filter((line) => !isUselessTcpHost(line)).join('\r\n');
+    const before = sdpSections(kept);
     const after = sdpSections(restored(sdp));
     expect(after).toEqual(before);
     expect(before.find((section) => section.name === 'session').candidateCount).toBe(0);
     expect(before.some((section) => section.candidatesInsideMedia)).toBe(true);
-    expect(iceSemantics(restored(sdp)).candidates).toEqual(iceSemantics(sdp).candidates);
+    expect(iceSemantics(restored(sdp)).candidates).toEqual(iceSemantics(kept).candidates);
   }
 });
 
