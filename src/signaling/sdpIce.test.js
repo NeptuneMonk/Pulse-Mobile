@@ -1,5 +1,5 @@
 import { compressSDP, decompressSDP } from './sdpCompress';
-import { iceSemantics, redactAddress, sdpSections, summarizeCandidate, summarizeIcePairs, summarizeSdp } from './sdpIce';
+import { candidateLineReport, iceSemantics, redactAddress, sdpSections, summarizeCandidate, summarizeIcePairs, summarizeSdp } from './sdpIce';
 
 const CHROME_OFFER = [
   'v=0',
@@ -104,6 +104,51 @@ test('ICE pair dump redacts addresses and keeps types', () => {
     requestsSent: 4,
     responsesReceived: 0,
   }]);
+});
+
+test('candidate field diff is empty after compression and hides raw addresses', () => {
+  const report = candidateLineReport(CHROME_OFFER);
+  expect(report.same).toBe(true);
+  expect(report.count).toBe(5);
+  expect(report.lines[1].before.transport).toBe('udp');
+  expect(report.lines[1].before.ip).toBe('ipv4-private 192.168.1.0/24');
+  expect(report.lines[1].before.typ).toBe('host');
+  expect(JSON.stringify(report)).not.toContain('192.168.1.20');
+  const mismatched = candidateLineReport(CHROME_OFFER, CHROME_OFFER.replace(' UDP ', ' tcp '));
+  expect(mismatched.same).toBe(false);
+  expect(mismatched.lines.some((line) => line.changed.includes('transport'))).toBe(true);
+});
+
+test('compression keeps a relay candidate and its raddr and rport', () => {
+  const relay = [
+    'v=0',
+    'o=- 1 2 IN IP4 127.0.0.1',
+    's=-',
+    't=0 0',
+    'a=group:BUNDLE 0',
+    'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+    'c=IN IP4 0.0.0.0',
+    'a=ice-ufrag:AbCd',
+    'a=ice-pwd:abcdefghijklmnopqrstuvwx',
+    'a=fingerprint:sha-256 AA:BB',
+    'a=setup:actpass',
+    'a=mid:0',
+    'a=sendrecv',
+    'a=rtcp-mux',
+    'a=rtpmap:111 opus/48000/2',
+    'a=candidate:9 1 UDP 41885439 203.0.113.50 50000 typ relay raddr 192.168.1.20 rport 54321 generation 0',
+    'a=end-of-candidates',
+  ].join('\r\n') + '\r\n';
+  const restoredLine = iceSemantics(restored(relay)).candidates.find((line) => line.includes('typ relay'));
+  expect(restoredLine).toBe('a=candidate:9 1 UDP 41885439 203.0.113.50 50000 typ relay raddr 192.168.1.20 rport 54321 generation 0');
+  const report = candidateLineReport(relay);
+  expect(report.same).toBe(true);
+  expect(report.lines[0].before.typ).toBe('relay');
+  expect(report.lines[0].before.raddr).toBe('ipv4-private 192.168.1.0/24');
+  expect(report.lines[0].before.rport).toBe('54321');
+  expect(report.lines[0].before.ip).toBe('ipv4-public 203.0.113.0/24');
+  expect(JSON.stringify(report)).not.toContain('192.168.1.20');
+  expect(JSON.stringify(report)).not.toContain('203.0.113.50');
 });
 
 test('compression keeps ICE lines inside the same media section and in the same order', () => {

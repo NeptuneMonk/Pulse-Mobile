@@ -2,6 +2,7 @@
  * Summaries of SDP and ICE stats for the call log.
  * Full addresses are reduced to a /24 or a kind label. The kind is kept.
  */
+import { compressSDP, decompressSDP } from './sdpCompress';
 
 export function addressKind(address) {
   const value = String(address || '');
@@ -58,6 +59,116 @@ export function summarizeCandidate(line) {
 }
 
 /** Lines that must survive compression if ICE is to work. */
+const CANDIDATE_FIELDS = [
+  'foundation', 'component', 'transport', 'priority', 'ip', 'port', 'typ',
+  'raddr', 'rport', 'tcptype', 'generation', 'ufrag', 'network-id', 'network-cost',
+];
+
+/** Split one a=candidate line into its SDP fields. Addresses are not redacted. */
+export function parseCandidateFields(line) {
+  const body = String(line || '').replace(/^a=/, '').replace(/^candidate:/, '');
+  const parts = body.split(/\s+/).filter((part) => part.length > 0);
+  const fields = {
+    foundation: parts[0] || '',
+    component: parts[1] || '',
+    transport: (parts[2] || '').toLowerCase(),
+    priority: parts[3] || '',
+    ip: parts[4] || '',
+    port: parts[5] || '',
+    typ: '',
+    raddr: '',
+    rport: '',
+    tcptype: '',
+    generation: '',
+    ufrag: '',
+    'network-id': '',
+    'network-cost': '',
+  };
+  for (let i = 6; i < parts.length; i += 1) {
+    const key = parts[i];
+    const value = parts[i + 1] || '';
+    if (key === 'typ') fields.typ = value;
+    else if (key === 'raddr') fields.raddr = value;
+    else if (key === 'rport') fields.rport = value;
+    else if (key === 'tcptype') fields.tcptype = value;
+    else if (key === 'generation') fields.generation = value;
+    else if (key === 'ufrag') fields.ufrag = value;
+    else if (key === 'network-id') fields['network-id'] = value;
+    else if (key === 'network-cost') fields['network-cost'] = value;
+    else continue;
+    i += 1;
+  }
+  return fields;
+}
+
+export function redactCandidateFields(fields) {
+  const out = {};
+  CANDIDATE_FIELDS.forEach((key) => {
+    const value = fields[key] || '';
+    if (!value) {
+      out[key] = '';
+      return;
+    }
+    if (key === 'ip' || key === 'raddr') out[key] = `${addressKind(value)} ${redactAddress(value)}`;
+    else out[key] = value;
+  });
+  return out;
+}
+
+function candidateLines(sdp) {
+  return String(sdp || '').split(/\r?\n/).filter((line) => line.startsWith('a=candidate:'));
+}
+
+function firstIceUfrag(sdp) {
+  const match = String(sdp || '').match(/a=ice-ufrag:(\S+)/);
+  return match ? match[1] : '';
+}
+
+/**
+ * Redacted field-by-field diff of original candidate lines against the
+ * compress → decompress result. Used at the sender before the SDP is encrypted.
+ */
+export function candidateLineReport(sdp, restoredSdp) {
+  const afterSource = restoredSdp == null ? decompressSDP(compressSDP(sdp)) : restoredSdp;
+  const before = candidateLines(sdp).map((line) => redactCandidateFields(parseCandidateFields(line)));
+  const after = candidateLines(afterSource).map((line) => redactCandidateFields(parseCandidateFields(line)));
+  const iceUfrag = firstIceUfrag(sdp);
+  const restoredUfrag = firstIceUfrag(afterSource);
+  const lines = [];
+  const n = Math.max(before.length, after.length);
+  for (let i = 0; i < n; i += 1) {
+    const left = before[i] || null;
+    const right = after[i] || null;
+    const changed = [];
+    CANDIDATE_FIELDS.forEach((key) => {
+      if ((left && left[key]) !== (right && right[key])) changed.push(key);
+    });
+    lines.push({
+      index: i,
+      changed,
+      before: left,
+      after: right,
+      ufragMatchesIce: !right || !right.ufrag || right.ufrag === restoredUfrag,
+    });
+  }
+  return {
+    same: lines.every((line) => line.changed.length === 0) && iceUfrag === restoredUfrag,
+    iceUfragSame: iceUfrag === restoredUfrag,
+    count: before.length,
+    restoredCount: after.length,
+    lines,
+  };
+}
+
+/** Strip raw IPs out of a browser error string before it is written to the log. */
+export function redactIceText(text) {
+  return String(text || '')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, (ip) => redactAddress(ip))
+    .replace(/\b[0-9a-fA-F:]{2,}(?::[0-9a-fA-F:]{0,4}){2,}\b/g, (ip) => redactAddress(ip))
+    .replace(/\b[0-9a-fA-F-]{8,}\.local\b/g, '*.local')
+    .slice(0, 300);
+}
+
 export function iceSemantics(sdp) {
   const lines = String(sdp || '').split(/\r?\n/).filter((line) => line.length > 0);
   const candidates = [];
