@@ -116,7 +116,7 @@ The UX review ran before PR #4 was merged. It says the threat model and this log
 ## Awaiting Tests
 
 - Another Stage 2 audio call after this pull request, toggle left on. A is `1GGXvLGmBvuRRPPD7JUFs4pWrznnP5SJPg`. B is @kattacomi `1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD`. A should log `self-sent` for its own RING and stay up for 300s. B should show the alert, a `RINGTONE_PLAY` line, and stay on the call after `ANSW_BROADCAST` with `ANSWERER_WAITING`.
-- Mempool-list after the fetch fix. Attempt 3 proved the list sees the RING and that the address poll does not, but `fetched` stayed 0. The next call should show `source` `mempool-list` before the block and `already handled` on the confirmed sighting.
+- Mempool hex on a real call. `GET /api/tx/:id` is HTTP 500 until the transaction is mined, and `GET /api/tx/:id/hex` is 200. The next call should show `source` `mempool-list` before the block and `already handled` on the confirmed sighting.
 - UX T5 before any change to when the microphone prompt appears.
 - mDNS versus raw host candidates before any sentence that says LAN addresses are hidden.
 - Local signature round trip before F-01 rejects live calls.
@@ -216,9 +216,20 @@ Audio only, on the build that polls `/api/mempool/txids`. A is the owner. B is @
 
 Cause: the list poll wrote the handled-txid record before `GET /tx/:id`. A failed fetch released that record and did not log the status, so the next poll counted the id as new again and `fetched` stayed 0. A claim that stuck with path `mempool-list` also made later polls skip the fetch, which is the `0055de95…` line with no fetch log. The fix fetches first, logs `fetch failed` with the HTTP status, and marks the txid only after the body arrives.
 
+### Unconfirmed transaction body — Elektron agent, checked live
+
+`GET /api/tx/:id` and `GET /api/tx/:id/status` return HTTP 500 `{"error":"Failed to get transaction"}` for unconfirmed transactions on `mempool.elektron-net.org`. The same URLs work after the transaction is mined. The agent's guess, not re-checked on the server here, is that the backend's `$addPrevouts` fails on a pruned node that has no txindex. `GET /api/tx/:id/hex` returns 200 `text/plain` raw hex for those unconfirmed transactions, with CORS `*`. `GET /api/tx/:id/raw` and `GET /api/v1/transactions` are 404. `GET /api/mempool/recent` has no outputs.
+
+The mempool list now reads `/hex` and decodes it locally. Output addresses come from the P2PKH script (version byte 0). Input addresses are not in the hex. The self-sent check still matches txids this page broadcast. It also hashes the pubkey pushed in a P2PKH scriptSig (signature push, then pubkey push) to the signaling or change address. A scriptSig with no pubkey leaves that input unknown. HTTP 404 and 500 on `/hex` retry with backoff and still log `fetch failed` plus the status. The poll stays at 4 seconds.
+
+| Source | Recommendation | Evidence | Decision | Reason | Status | Test required | Affected files | Related commit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Elektron agent, live check | Poll every 2 seconds. | Unconfirmed RINGs have been invisible on the address endpoint for up to about 183 seconds. A faster poll would notice `/mempool/txids` sooner. | Awaiting owner decision | Not implemented. The 4 second poll stays. | Proposed | None until the owner asks for it. | `src/signaling/webrtcPhone.js` | none |
+| Elektron agent, live check | WebSocket `wss://mempool.elektron-net.org/api/v1/ws`, send `{"track-mempool":true}`. Frames use the key `mempool-transactions` with `added[]` full transactions, including `vout.scriptpubkey_address`. Latency is about 1 second. Filter out large `loadingIndicators` frames. Reconnect on close. | The agent reports this stream bypasses the address index and includes output addresses, so the client would not need `/hex`. Needs HTTP/1.1. | Awaiting owner decision | Not implemented. REST `/mempool/txids` plus `/tx/:id/hex` is the path under test. | Proposed | None until the owner asks for it. | `src/signaling/webrtcPhone.js` | none |
+
 ## Current Known Issues
 
-- `GET /address/:addr/txs` does not list an unconfirmed RING. Attempt 3's RING was invisible there for about 183 seconds and was in `/api/mempool/txids` the whole time. The address poll remains the confirmed fallback. `GET /address/:addr/txs/mempool` and the public websocket URL remain 404.
+- `GET /address/:addr/txs` does not list an unconfirmed RING. `GET /api/tx/:id` returns HTTP 500 for those transactions. The mempool list uses `GET /api/tx/:id/hex` instead. The address poll remains the confirmed fallback. `GET /address/:addr/txs/mempool` and `GET /api/v1/ws` on the public host are still not the call path.
 - A signal can confirm inside one 60-second block before that poll. Rate unknown.
 - 547 and 548 sit 1 and 2 leptons above the default dust line.
 - Incoming caller identity and the applied answer are not authenticated (F-01, F-02). Stage 5. Not a reason to delay the Stage 2 test.
@@ -229,7 +240,7 @@ Cause: the list poll wrote the handled-txid record before `GET /tx/:id`. A faile
 
 ## Next Milestone
 
-Stage 2 call on the build that fetches a mempool tx before marking it. Leave the recent-confirmed toggle on. A should log `self-sent` for its own RING and a `MONITOR_TX` for every other mempool tx it fetches. B should get `source` `mempool-list` while the RING is still unconfirmed, then `already handled` when the address poll sees the same txid confirmed. A failed `GET /tx/:id` must log `fetch failed` and the status, and the next poll must try that id again.
+Stage 2 call on the build that decodes `/api/tx/:id/hex`. Leave the recent-confirmed toggle on. B should get `source` `mempool-list` while the RING is still unconfirmed, then `already handled` when the address poll sees that txid confirmed. A 500 on `/hex` logs `fetch failed` and the status, then retries.
 
 ## Implementation queue
 
