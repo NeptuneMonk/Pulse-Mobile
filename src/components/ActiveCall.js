@@ -94,6 +94,8 @@ export default function ActiveCall({
   const analyserRef = useRef(null);
   const animFrameRef = useRef(null);
   const hungUpRef = useRef(false);
+  const wasConnectedRef = useRef(false);
+  const reportedWaitRef = useRef('');
   const startedRef = useRef(false);
   const containerRef = useRef(null);
   const answerAppliedRef = useRef(false);
@@ -126,6 +128,8 @@ export default function ActiveCall({
       if (!pc || hungUpRef.current) return;
       const state = pc.connectionState;
       if (state === 'connected') {
+        wasConnectedRef.current = true;
+        reportedWaitRef.current = '';
         setCallState(prev => {
           if (prev !== 'connected') {
             callLog('ICE', 'P2P DIRECT LINK ESTABLISHED');
@@ -133,9 +137,21 @@ export default function ActiveCall({
           }
           return 'connected';
         });
-      } else if (state === 'failed') {
+      } else if (state === 'failed' && wasConnectedRef.current) {
         callLog('ICE', 'DIRECT LINK FAILED');
-        hangUpRef.current();
+        hangUpRef.current('ice-failed');
+      } else if (state === 'failed' || state === 'disconnected') {
+        // ICE starts while the answer is still being broadcast. A not-yet
+        // connected peer often reports failed within a second of ANSW_BROADCAST.
+        // Stay on the call and let the timeout decide.
+        if (reportedWaitRef.current !== state) {
+          reportedWaitRef.current = state;
+          stageLog('ICE_WAITING', {
+            connection: state,
+            ice: pc.iceConnectionState,
+            reason: 'staying in the call until the timeout',
+          });
+        }
       }
     };
     const interval = setInterval(check, 1000);
@@ -218,7 +234,7 @@ export default function ActiveCall({
       const maxMs = (answeringMachine.maxSeconds || 15) * 1000;
       timer = setTimeout(() => {
         if (recorder && recorder.state === 'recording') recorder.stop();
-        hangUpRef.current();
+        hangUpRef.current('answering-machine');
       }, maxMs);
     };
     run();
@@ -433,14 +449,14 @@ export default function ActiveCall({
       setTimeout(() => {
         if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
         callLog('WARN', 'NO ANSWER AFTER 90 SECONDS');
-        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt });
-        hangUp();
+        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'no-answer' });
+        hangUp('no-answer');
       }, 90000);
 
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'outgoing', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `OUTGOING CALL FAILED: ${e.message}`);
-      setCallState('ended');
+      hangUp('outgoing-failed');
     }
   }, [contact, wif, userAddress, network, privateKeyBytes, callType, setupRemoteStream, attachLocalVideo]);
 
@@ -463,7 +479,7 @@ export default function ActiveCall({
         const decrypted = await decryptCallSignal(incomingSignal, privateKeyBytes);
         if (!decrypted || decrypted.type !== 'RING') {
           callLog('ERROR', 'INVALID CALL SIGNAL');
-          setCallState('ended');
+          hangUp('invalid-signal');
           return;
         }
         callLog('SDP', `RING DECRYPTED — ${decrypted.sdp.length} bytes`);
@@ -547,7 +563,7 @@ export default function ActiveCall({
 
       if (!replyPKX || !replyPKY) {
         callLog('ERROR', 'NO CALLER KEYS — CANNOT ENCRYPT ANSW');
-        setCallState('ended');
+        hangUp('missing-caller-keys');
         return;
       }
       callLog('TX', 'BROADCASTING ANSW VIA ELEKTRON MEMPOOL...');
@@ -555,6 +571,11 @@ export default function ActiveCall({
         const answResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, answerSDP, wif, network);
         callLog('TX', 'ANSW BROADCAST SUCCESS', { txid: answResult?.txid });
         stageLog('ANSW_BROADCAST', { ok: true, txid: answResult?.txid || null, elapsedMs: Date.now() - startedAt });
+        stageLog('ANSWERER_WAITING', {
+          txid: answResult?.txid || null,
+          connection: pc.connectionState,
+          ice: pc.iceConnectionState,
+        });
         setCallState('connecting');
       } catch (e) {
         const msg = e.message || '';
@@ -566,6 +587,13 @@ export default function ActiveCall({
           if (hungUpRef.current) return;
           const retryResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, pc.localDescription?.sdp || answerSDP, wif, network);
           callLog('TX', 'ANSW RETRY SUCCESS', { txid: retryResult?.txid });
+          stageLog('ANSW_BROADCAST', { ok: true, txid: retryResult?.txid || null, retry: true, elapsedMs: Date.now() - startedAt });
+          stageLog('ANSWERER_WAITING', {
+            txid: retryResult?.txid || null,
+            connection: pc.connectionState,
+            ice: pc.iceConnectionState,
+            retry: true,
+          });
           setCallState('connecting');
         } else {
           throw e;
@@ -576,13 +604,14 @@ export default function ActiveCall({
       setTimeout(() => {
         if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
         callLog('WARN', 'CONNECTION TIMEOUT 90s');
-        hangUp();
+        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'connection-timeout' });
+        hangUp('connection-timeout');
       }, 90000);
 
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'incoming', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `INCOMING CALL FAILED: ${e.message}`);
-      setCallState('ended');
+      hangUp('incoming-failed');
     }
   }, [incomingSignal, contact, wif, network, privateKeyBytes, setupRemoteStream, attachLocalVideo]);
 
@@ -595,11 +624,12 @@ export default function ActiveCall({
   }, []);
 
   // Hang up
-  const hangUp = useCallback(() => {
+  const hangUp = useCallback((reason = 'user') => {
     if (hungUpRef.current) return;
     hungUpRef.current = true;
-    callLog('INFO', `HANGUP — ${Math.floor(duration / 60)}m ${duration % 60}s`);
-    stageLog('CALL_END', { durationSec: duration });
+    const why = typeof reason === 'string' && reason ? reason : 'user';
+    callLog('INFO', `HANGUP — ${Math.floor(duration / 60)}m ${duration % 60}s — ${why}`);
+    stageLog('CALL_END', { durationSec: duration, reason: why });
     if (monitorRef.current) monitorRef.current.disconnect();
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     if (analyserRef.current?.ctx) analyserRef.current.ctx.close().catch(() => {});
@@ -699,7 +729,7 @@ export default function ActiveCall({
             data-testid="call-perm-retry">
             RETRY
           </button>
-          <button type="button" onClick={() => onEnd()}
+          <button type="button" onClick={() => hangUp('dismissed')}
             className="min-h-[44px] px-4 py-2 rounded border border-green-900/30 text-green-500 text-[10px] font-mono"
             data-testid="call-perm-dismiss">
             DISMISS
@@ -883,7 +913,7 @@ export default function ActiveCall({
         )}
 
         {/* Hang up */}
-        <button onClick={hangUp}
+        <button onClick={() => hangUp('user')}
           className="w-12 h-12 rounded-full bg-red-900/60 border-2 border-red-600/40 flex items-center justify-center hover:bg-red-800/60 transition-all"
           data-testid="call-hangup-btn">
           <FiPhoneOff size={20} className="text-red-400" />
