@@ -116,7 +116,7 @@ The UX review ran before PR #4 was merged. It says the threat model and this log
 ## Awaiting Tests
 
 - Another Stage 2 audio call after this pull request, toggle left on. A is `1GGXvLGmBvuRRPPD7JUFs4pWrznnP5SJPg`. B is @kattacomi `1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD`. A should log `self-sent` for its own RING and stay up for 300s. B should show the alert, a `RINGTONE_PLAY` line, and stay on the call after `ANSW_BROADCAST` with `ANSWERER_WAITING`.
-- Mempool-list on a real call. `/address/:addr/txs` did not list `dcbff5e3` while it was unconfirmed. The new poll should log `MONITOR_MEMPOOL` and, if the tx is still unconfirmed, `source` `mempool-list`. The later confirmed row must log `already handled` and must not open a second call.
+- Mempool-list after the fetch fix. Attempt 3 proved the list sees the RING and that the address poll does not, but `fetched` stayed 0. The next call should show `source` `mempool-list` before the block and `already handled` on the confirmed sighting.
 - UX T5 before any change to when the microphone prompt appears.
 - mDNS versus raw host candidates before any sentence that says LAN addresses are hidden.
 - Local signature round trip before F-01 rejects live calls.
@@ -201,9 +201,24 @@ Elektron agent addendum, recorded as evidence. The electrs claim is from that ag
 
 The 547-to-self output is not a dust bug. The sender signaling address is the last P2FK output and is paid 547 on a RING and 548 on an ANSW. Change is a different address. No transaction-construction change.
 
+### Stage 2 attempt 3 — 2026-12-08
+
+Audio only, on the build that polls `/api/mempool/txids`. A is the owner. B is @kattacomi.
+
+- A broadcast RING `aff45b966c58799150403591a7690898789b9afda1d12c363ff4614b3e9312c4` at `03:02:28.57Z`.
+- A's mempool list fetched that tx once, at `03:02:29Z`, and logged it `self-sent`. That filter worked. There was no second alert.
+- The block time was `1796699132` (`03:05:31Z`). The RING sat unconfirmed for about 183 seconds. That is longer than a typical one-block gap, which is why seeing the mempool copy matters.
+- `ANSW_WATCH` logged `acceptRecentConfirmed` true and window 150.
+- A hung up by hand at `03:04:19Z`, `reason` `user`, before the block.
+- On both phones `MONITOR_MEMPOOL` repeated with the same `newTxids` and `fetched: 0`. A showed `{mempoolSize:1, newTxids:1, fetched:0}` from `02:59:12Z`, then `{mempoolSize:2, newTxids:1, fetched:0}`. B showed `{mempoolSize:2, newTxids:2, fetched:0}` at `03:05:23Z`, `03:05:27Z`, and `03:05:31Z` while `aff45b…` was still in the mempool. The new ids were not fetched and were not marked seen.
+- At `03:00:57Z` A logged txid `0055de95…` with `firstPath` `mempool-list` and never logged a `MONITOR_TX` for a fetch of that id.
+- B received the RING from the address poll as `recently-confirmed` at `03:05:35Z`, age 4 seconds, decrypt ok. That was after A had hung up. No duplicate incoming call.
+
+Cause: the list poll wrote the handled-txid record before `GET /tx/:id`. A failed fetch released that record and did not log the status, so the next poll counted the id as new again and `fetched` stayed 0. A claim that stuck with path `mempool-list` also made later polls skip the fetch, which is the `0055de95…` line with no fetch log. The fix fetches first, logs `fetch failed` with the HTTP status, and marks the txid only after the body arrives.
+
 ## Current Known Issues
 
-- `GET /address/:addr/txs` did not list attempt 2's RING while it was unconfirmed. B's `txCount` stayed 4 until the tx was confirmed. The monitor still polls that URL for the recently-confirmed fallback. `GET /address/:addr/txs/mempool` and the public websocket URL remain 404. See Real-World Test Results.
+- `GET /address/:addr/txs` does not list an unconfirmed RING. Attempt 3's RING was invisible there for about 183 seconds and was in `/api/mempool/txids` the whole time. The address poll remains the confirmed fallback. `GET /address/:addr/txs/mempool` and the public websocket URL remain 404.
 - A signal can confirm inside one 60-second block before that poll. Rate unknown.
 - 547 and 548 sit 1 and 2 leptons above the default dust line.
 - Incoming caller identity and the applied answer are not authenticated (F-01, F-02). Stage 5. Not a reason to delay the Stage 2 test.
@@ -214,7 +229,7 @@ The 547-to-self output is not a dust bug. The sender signaling address is the la
 
 ## Next Milestone
 
-Stage 2 call on this build. Leave the recent-confirmed toggle on. A should log `self-sent` and wait up to 300s. B should log `RINGTONE_PLAY`, stay up after `ANSW_BROADCAST`, and show whether `mempool-list` saw the RING before the block. A second sight of that txid must say `already handled`.
+Stage 2 call on the build that fetches a mempool tx before marking it. Leave the recent-confirmed toggle on. A should log `self-sent` for its own RING and a `MONITOR_TX` for every other mempool tx it fetches. B should get `source` `mempool-list` while the RING is still unconfirmed, then `already handled` when the address poll sees the same txid confirmed. A failed `GET /tx/:id` must log `fetch failed` and the status, and the next poll must try that id again.
 
 ## Implementation queue
 
