@@ -26,6 +26,13 @@ import { getIceServers } from '../config/ice';
 import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
 import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
+import { claimHandledTx } from '../signaling/signalGate';
+import { fullscreenSupported, isFullscreen as fullscreenActive, enterFullscreen, exitFullscreen } from '../phone/fullscreen';
+import {
+  startDialingTone, stopDialingTone,
+  playConnectedTone, playHangupTone,
+  stopAllTones,
+} from '../phone/callTones';
 
 /**
  * Stage 2 testing only. Elektron block gaps over the last 600 blocks were
@@ -34,12 +41,6 @@ import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
  * we still accept a signal, not the gap between blocks, so it stays 150.
  */
 const CALLER_NO_ANSWER_MS = 300000;
-import { fullscreenSupported, isFullscreen as fullscreenActive, enterFullscreen, exitFullscreen } from '../phone/fullscreen';
-import {
-  startDialingTone, stopDialingTone,
-  playConnectedTone, playHangupTone,
-  stopAllTones,
-} from '../phone/callTones';
 
 function attachIceLog(pc, startedAt) {
   const seen = {};
@@ -397,11 +398,13 @@ export default function ActiveCall({
         const signalAddrs = [signal.from, ...(signal.inputAddresses || [])];
         if (signalAddrs.includes(userAddress)) return;
         if (signal.type === 'ANSW') {
-          // Guard: only apply the first answer — ignore duplicates/stale answers
           if (answerAppliedRef.current) {
-            callLog('WARN', `DUPLICATE ANSW IGNORED (answer already applied) | txid=${signal.txid?.slice(0, 12)}`);
+            stageLog('MONITOR_TX', { txid: signal.txid, type: 'ANSW', reason: 'answer already applied' });
+            callLog('WARN', 'answer already applied');
             return;
           }
+          answerAppliedRef.current = true;
+          let appliedRemote = false;
           try {
             callLog('RX', 'ANSW DETECTED IN MEMPOOL — DECRYPTING...');
             stageLog('ANSW_OBSERVED', { txid: signal.txid, from: signal.from, elapsedMs: Date.now() - startedAt });
@@ -410,7 +413,7 @@ export default function ActiveCall({
               callLog('SDP', `ANSW DECRYPTED — ${decrypted.sdp.length} bytes`);
               stageLog('ANSW_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
               stageLog('MONITOR_DECRYPT', { txid: signal.txid, type: 'ANSW', ok: true });
-              answerAppliedRef.current = true;
+              appliedRemote = true;
               await applyAnswer(pc, decrypted.sdp);
               setCallState('connecting');
               callLog('ICE', 'REMOTE SDP APPLIED — ICE IN PROGRESS');
@@ -421,6 +424,7 @@ export default function ActiveCall({
                 ok: false,
                 reason: 'decrypt failed: empty payload',
               });
+              answerAppliedRef.current = false;
             }
           } catch (e) {
             callLog('ERROR', `ANSW FAILED: ${e.message}`);
@@ -430,8 +434,7 @@ export default function ActiveCall({
               ok: false,
               reason: `decrypt failed: ${e.message}`,
             });
-            // If apply failed, allow retry with next answer
-            answerAppliedRef.current = false;
+            if (!appliedRemote) answerAppliedRef.current = false;
           }
         }
       }, {
@@ -476,6 +479,19 @@ export default function ActiveCall({
   // ── INCOMING CALL ────────────────────────────────────────────────
   const answerIncomingCall = useCallback(async () => {
     if (!incomingSignal) return;
+    if (incomingSignal.txid) {
+      const built = claimHandledTx(incomingSignal.txid, 'answer-build', 'answerer');
+      if (!built.claimed) {
+        stageLog('MONITOR_TX', {
+          txid: incomingSignal.txid,
+          reason: 'busy',
+          detail: 'already answered',
+          firstPath: built.firstPath,
+          secondPath: 'answer-build',
+        });
+        return;
+      }
+    }
     const caller = contact.urn || contact.address?.slice(0, 12);
     const startedAt = Date.now();
     callLog('INFO', '═══════════════════════════════════════');
