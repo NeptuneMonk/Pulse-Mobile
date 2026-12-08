@@ -22,7 +22,9 @@ import {
   sdpHasVideo,
 } from '../signaling/webrtcPhone';
 import { callLog, stageLog } from '../phone/callDebugLog';
-import { sdpSections, summarizeIceReport, summarizeSdp } from '../signaling/sdpIce';
+import {
+  addressKind, candidateLineReport, parseCandidateFields, redactAddress, redactIceText, sdpSections, summarizeIceReport, summarizeSdp,
+} from '../signaling/sdpIce';
 import { getIceServers } from '../config/ice';
 import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
@@ -96,7 +98,43 @@ async function logIcePairs(pc, why) {
     const stats = await pc.getStats();
     stageLog('ICE_PAIRS', { why, ...summarizeIceReport(stats) });
   } catch (e) {
-    stageLog('ICE_PAIRS', { why, error: e?.message || 'getStats failed' });
+    stageLog('ICE_PAIRS', { why, error: redactIceText(e?.message || 'getStats failed') });
+  }
+}
+
+function logCandidateDiff(sdp) {
+  stageLog('ICE_SDP_CANDIDATE_LINES', candidateLineReport(sdp));
+}
+
+async function logAddRemoteCandidates(pc, sdp) {
+  const lines = String(sdp || '').split(/\r?\n/);
+  let section = -1;
+  let mid = '0';
+  for (const line of lines) {
+    if (line.startsWith('m=')) {
+      section += 1;
+      mid = '0';
+    } else if (line.startsWith('a=mid:')) {
+      mid = line.slice('a=mid:'.length).trim() || mid;
+    } else if (line.startsWith('a=candidate:')) {
+      const fields = parseCandidateFields(line);
+      const row = {
+        typ: fields.typ || 'unknown',
+        protocol: fields.transport || '',
+        kind: addressKind(fields.ip),
+        addr: redactAddress(fields.ip),
+      };
+      try {
+        await pc.addIceCandidate({
+          candidate: line.slice(2),
+          sdpMid: mid,
+          sdpMLineIndex: Math.max(section, 0),
+        });
+        stageLog('ICE_ADD_CANDIDATE', { ...row, ok: true });
+      } catch (e) {
+        stageLog('ICE_ADD_CANDIDATE', { ...row, ok: false, error: redactIceText(e?.message || 'addIceCandidate failed') });
+      }
+    }
   }
 }
 
@@ -411,6 +449,7 @@ export default function ActiveCall({
         elapsedMs: Date.now() - startedAt,
       });
       logSdpIce('local-offer', offerSDP);
+      logCandidateDiff(offerSDP);
 
       // Log ICE candidates for debugging
       const candidateCount = (offerSDP.match(/a=candidate/g) || []).length;
@@ -487,6 +526,9 @@ export default function ActiveCall({
                 hangUp('connection-timeout');
               }, CONNECTION_TIMEOUT_MS));
               logRemoteSections(pc, 'remote-answer');
+              await logIcePairs(pc, 'after-set-remote');
+              await logAddRemoteCandidates(pc, decrypted.sdp);
+              await logIcePairs(pc, 'after-add-candidate');
               setCallState('connecting');
               callLog('ICE', 'REMOTE SDP APPLIED — ICE IN PROGRESS');
             } else {
@@ -534,10 +576,15 @@ export default function ActiveCall({
         }
       };
 
+      let loggedChecking = false;
       pc.oniceconnectionstatechange = () => {
         const ice = pc.iceConnectionState;
         callLog('ICE', `ICE STATE: ${ice}`);
         stageLog('ICE_STATE', { ice, elapsedMs: Date.now() - startedAt });
+        if ((ice === 'checking' || ice === 'connected') && !loggedChecking) {
+          loggedChecking = true;
+          logIcePairs(pc, `ice-${ice}`);
+        }
         if (ice === 'failed' || ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
       };
 
@@ -640,22 +687,7 @@ export default function ActiveCall({
         elapsedMs: Date.now() - startedAt,
       });
 
-      const answerSDP = await createAnswer(pc, offerSDP);
-      logRemoteSections(pc, 'remote-offer');
-      callLog('SDP', `ANSWER READY — ${answerSDP.length} bytes`);
-      stageLog('ANSW_CREATED', {
-        bytes: answerSDP.length,
-        candidates: (answerSDP.match(/a=candidate/g) || []).length,
-        relay: answerSDP.includes('relay'),
-        elapsedMs: Date.now() - startedAt,
-      });
-      logSdpIce('local-answer', answerSDP);
-
-      // Log ICE candidates in the SDP for debugging
-      const candidateCount = (answerSDP.match(/a=candidate/g) || []).length;
-      const hasRelay = answerSDP.includes('relay');
-      callLog('ICE', `SDP CONTAINS ${candidateCount} CANDIDATES (relay: ${hasRelay})`);
-
+      let loggedChecking = false;
       pc.onconnectionstatechange = () => {
         const s = pc.connectionState;
         callLog('ICE', `CONNECTION: ${s.toUpperCase()}`);
@@ -669,13 +701,36 @@ export default function ActiveCall({
           if (s === 'failed') logIcePairs(pc, 'peer-connection-failed');
         }
       };
-
       pc.oniceconnectionstatechange = () => {
         const ice = pc.iceConnectionState;
         callLog('ICE', `ICE STATE: ${ice}`);
         stageLog('ICE_STATE', { ice, elapsedMs: Date.now() - startedAt });
+        if ((ice === 'checking' || ice === 'connected') && !loggedChecking) {
+          loggedChecking = true;
+          logIcePairs(pc, `ice-${ice}`);
+        }
         if (ice === 'failed' || ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
       };
+
+      const answerSDP = await createAnswer(pc, offerSDP);
+      logRemoteSections(pc, 'remote-offer');
+      await logIcePairs(pc, 'after-set-remote');
+      await logAddRemoteCandidates(pc, offerSDP);
+      await logIcePairs(pc, 'after-add-candidate');
+      callLog('SDP', `ANSWER READY — ${answerSDP.length} bytes`);
+      stageLog('ANSW_CREATED', {
+        bytes: answerSDP.length,
+        candidates: (answerSDP.match(/a=candidate/g) || []).length,
+        relay: answerSDP.includes('relay'),
+        elapsedMs: Date.now() - startedAt,
+      });
+      logSdpIce('local-answer', answerSDP);
+      logCandidateDiff(answerSDP);
+
+      // Log ICE candidates in the SDP for debugging
+      const candidateCount = (answerSDP.match(/a=candidate/g) || []).length;
+      const hasRelay = answerSDP.includes('relay');
+      callLog('ICE', `SDP CONTAINS ${candidateCount} CANDIDATES (relay: ${hasRelay})`);
 
       if (!replyPKX || !replyPKY) {
         callLog('ERROR', 'NO CALLER KEYS — CANNOT ENCRYPT ANSW');

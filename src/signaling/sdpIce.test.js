@@ -1,5 +1,5 @@
 import { compressSDP, decompressSDP } from './sdpCompress';
-import { iceSemantics, redactAddress, sdpSections, summarizeCandidate, summarizeIcePairs, summarizeSdp } from './sdpIce';
+import { candidateLineReport, iceSemantics, redactAddress, sdpSections, summarizeCandidate, summarizeIcePairs, summarizeSdp } from './sdpIce';
 
 const CHROME_OFFER = [
   'v=0',
@@ -104,6 +104,19 @@ test('ICE pair dump redacts addresses and keeps types', () => {
     requestsSent: 4,
     responsesReceived: 0,
   }]);
+});
+
+test('candidate field diff is empty after compression and hides raw addresses', () => {
+  const report = candidateLineReport(CHROME_OFFER);
+  expect(report.same).toBe(true);
+  expect(report.count).toBe(5);
+  expect(report.lines[1].before.transport).toBe('udp');
+  expect(report.lines[1].before.ip).toBe('ipv4-private 192.168.1.0/24');
+  expect(report.lines[1].before.typ).toBe('host');
+  expect(JSON.stringify(report)).not.toContain('192.168.1.20');
+  const mismatched = candidateLineReport(CHROME_OFFER, CHROME_OFFER.replace(' UDP ', ' tcp '));
+  expect(mismatched.same).toBe(false);
+  expect(mismatched.lines.some((line) => line.changed.includes('transport'))).toBe(true);
 });
 
 test('compression keeps ICE lines inside the same media section and in the same order', () => {
