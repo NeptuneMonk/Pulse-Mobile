@@ -124,8 +124,9 @@ export function getMempoolWsUrl() {
  *
  * The public explorer serves GET /api/address/:addr/txs (confirmed and
  * unconfirmed) and does not mount /address/:addr/txs/mempool (404 HTML).
- * The call monitor skips confirmed transactions, which is the same set the
- * original mempool slice returned.
+ * The call monitor delivers unconfirmed rows. A confirmed row is delivered
+ * only when Call Settings accepts recently confirmed signals and block_time
+ * is within RECENT_CONFIRMED_SIGNAL_SEC. See createCallMonitor.
  *
  * Override the path template with REACT_APP_MEMPOOL_ADDRESS_TXS.
  * Use {address} as the placeholder. Example: /address/{address}/txs/mempool

@@ -19,6 +19,7 @@ import { getIceServers } from '../config/ice';
 import { getMempoolWsUrl, addressTxsUrl } from '../config/chain';
 import { requestCallMedia } from '../phone/mediaPermissions';
 import { stageLog } from '../phone/callDebugLog';
+import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
 
 const RING_DUST = 547;   // Dust (leptons) for RING (offer)
 const ANSW_DUST = 548;   // Dust (leptons) for ANSWER
@@ -393,10 +394,13 @@ function watchedTxAgeSec(tx, firstSeenMs) {
 
 /**
  * Classify one tx the explorer says touches our address.
- * Does not decrypt. Confirmed txs are not delivered (commit 1).
+ * Does not decrypt and does not change the payload.
+ * A confirmed tx is delivered only when the testing toggle is on and
+ * block_time is within RECENT_CONFIRMED_SIGNAL_SEC. Older confirmed txs
+ * stay rejected.
  * Returns { fields, signal }.
  */
-function classifyWatchedTx(tx, myAddress, firstSeenMs) {
+function classifyWatchedTx(tx, myAddress, firstSeenMs, acceptRecentConfirmed) {
   const confirmed = !!tx?.status?.confirmed;
   const blockTime = Number.isFinite(Number(tx?.status?.block_time))
     ? Number(tx.status.block_time)
@@ -415,7 +419,11 @@ function classifyWatchedTx(tx, myAddress, firstSeenMs) {
   if (!paysUsSignalDust(tx, myAddress)) {
     return { fields, signal: null };
   }
-  if (confirmed) {
+
+  const recentEnough = confirmed
+    && blockTime != null
+    && ageSec <= RECENT_CONFIRMED_SIGNAL_SEC;
+  if (confirmed && !(acceptRecentConfirmed && recentEnough)) {
     fields.reason = 'confirmed-filtered';
     return { fields, signal: null };
   }
@@ -426,6 +434,7 @@ function classifyWatchedTx(tx, myAddress, firstSeenMs) {
     return { fields, signal: null };
   }
   fields.reason = signal.type === 'ANSW' ? 'parsed ANSW' : 'parsed RING';
+  fields.source = confirmed ? 'recently-confirmed' : 'mempool';
   return { fields, signal };
 }
 
@@ -459,9 +468,26 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
     if (!firstSeenMs.has(tx.txid)) firstSeenMs.set(tx.txid, Date.now());
     seenTxids.add(tx.txid);
 
-    const { fields, signal } = classifyWatchedTx(tx, myAddress, firstSeenMs);
+    const acceptRecentConfirmed = loadSettings().accept_recent_confirmed === true;
+    const { fields, signal } = classifyWatchedTx(
+      tx, myAddress, firstSeenMs, acceptRecentConfirmed,
+    );
     if (logActivity) stageLog('MONITOR_TX', { ...fields, via });
-    if (signal) onSignal(signal);
+    if (signal) {
+      const watcher = logActivity ? 'incoming' : 'answer';
+      const relevant = (watcher === 'incoming' && signal.type === 'RING')
+        || (watcher === 'answer' && signal.type === 'ANSW');
+      if (relevant) {
+        stageLog('MONITOR_ACCEPT', {
+          txid: fields.txid,
+          type: signal.type,
+          ageSec: fields.ageSec,
+          source: fields.source,
+          watcher,
+        });
+      }
+      onSignal(signal);
+    }
     return 'new';
   };
 
