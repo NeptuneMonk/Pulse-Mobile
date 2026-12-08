@@ -20,7 +20,8 @@ import { getMempoolApiBase, getMempoolWsUrl, addressTxsUrl } from '../config/cha
 import { requestCallMedia } from '../phone/mediaPermissions';
 import { stageLog } from '../phone/callDebugLog';
 import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
-import { claimHandledTx, heldByWatcher, releaseHandledTx } from './signalGate';
+import { claimHandledTx } from './signalGate';
+import { fetchUnseenMempoolTxs } from './mempoolList';
 
 const RING_DUST = 547;   // Dust (leptons) for RING (offer)
 const ANSW_DUST = 548;   // Dust (leptons) for ANSWER
@@ -447,6 +448,10 @@ function classifyWatchedTx(tx, myAddress, firstSeenMs, acceptRecentConfirmed) {
     reason: 'wrong amount',
   };
 
+  if (outputValue === 0) {
+    fields.reason = 'not to us';
+    return { fields, signal: null };
+  }
   if (!paysUsSignalDust(tx, myAddress)) {
     return { fields, signal: null };
   }
@@ -492,7 +497,10 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
   const seenTxids = new Set();
   const firstSeenMs = new Map();
   const secondNoted = new Set();
-  const txCache = new Map();
+  const fetchedMempoolIds = new Set();
+  const mempoolInflight = new Set();
+  const answerHandled = [];
+  let answerBacklogLogged = false;
   let ws = null;
   let alive = false;
   let pollTimer = null;
@@ -501,6 +509,10 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
   let mempoolPolls = 0;
 
   const noteAlreadyHandled = (txid, via, firstPath) => {
+    if (watcher === 'answer') {
+      answerHandled.push(txid);
+      return;
+    }
     const noteKey = `${txid}:${via}`;
     if (secondNoted.has(noteKey)) return;
     secondNoted.add(noteKey);
@@ -509,6 +521,31 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
       reason: 'already handled',
       firstPath: firstPath || null,
       secondPath: via,
+      watcher,
+    });
+  };
+
+  const flushAnswerHandled = (via) => {
+    if (!answerHandled.length) return;
+    const batch = answerHandled.splice(0, answerHandled.length);
+    if (batch.length === 1) {
+      const noteKey = `${batch[0]}:${via}`;
+      if (secondNoted.has(noteKey)) return;
+      secondNoted.add(noteKey);
+      stageLog('MONITOR_TX', {
+        txid: batch[0],
+        reason: 'already handled',
+        secondPath: via,
+        watcher,
+      });
+      return;
+    }
+    if (answerBacklogLogged) return;
+    answerBacklogLogged = true;
+    stageLog('MONITOR_TX', {
+      reason: 'already handled',
+      count: batch.length,
+      via,
       watcher,
     });
   };
@@ -526,8 +563,9 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
     }
     seenTxids.add(tx.txid);
 
+    const logFetch = logActivity || via === 'mempool-list';
     if (isSelfSentTx(tx, myAddress, ownInputAddresses)) {
-      if (logActivity) {
+      if (logFetch) {
         const blockTime = Number.isFinite(Number(tx?.status?.block_time))
           ? Number(tx.status.block_time)
           : null;
@@ -551,7 +589,7 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
     const { signal } = classified;
     const fields = classified.fields;
     if (signal && via === 'mempool-list') fields.source = 'mempool-list';
-    if (logActivity) stageLog('MONITOR_TX', { ...fields, via });
+    if (logFetch) stageLog('MONITOR_TX', { ...fields, via });
     if (signal) {
       const relevant = (watcher === 'incoming' && signal.type === 'RING')
         || (watcher === 'answer' && signal.type === 'ANSW');
@@ -638,9 +676,21 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
         stageLog('MONITOR_POLL', line);
       }
     }
+    flushAnswerHandled('address-poll');
     try {
       await pollMempoolList();
-    } catch { /* the address poll already ran; a mempool-list failure stays there */ }
+    } catch (e) {
+      if (logActivity) {
+        stageLog('MONITOR_MEMPOOL', {
+          endpoint: `${getMempoolApiBase()}/mempool/txids`,
+          http: 0,
+          error: e?.message || 'fetch failed',
+          mempoolSize: 0,
+          newTxids: 0,
+          fetched: 0,
+        });
+      }
+    }
   };
 
   const pollMempoolList = async () => {
@@ -650,8 +700,8 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
     let http = 0;
     let error = null;
     let ids = [];
-    let fetched = 0;
     let newTxids = 0;
+    let fetched = 0;
     try {
       const res = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
       http = res.status;
@@ -666,60 +716,52 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
     }
 
     if (!error) {
-      const live = new Set(ids);
-      for (const id of txCache.keys()) {
-        if (!live.has(id)) txCache.delete(id);
-      }
-      const todo = [];
-      for (const id of ids) {
-        const firstPath = heldByWatcher(id, watcher);
-        if (firstPath || txCache.has(id)) {
-          if (firstPath && firstPath !== 'mempool-list') noteAlreadyHandled(id, 'mempool-list', firstPath);
-          continue;
-        }
-        todo.push(id);
-        if (todo.length >= MEMPOOL_TX_FETCH_CAP) break;
-      }
-      newTxids = todo.length;
-      let cursor = 0;
-      const workers = Array.from(
-        { length: Math.min(MEMPOOL_TX_FETCH_CONCURRENCY, todo.length) },
-        async () => {
-          while (cursor < todo.length && alive) {
-            const id = todo[cursor];
-            cursor += 1;
-            const claim = claimHandledTx(id, 'mempool-list', watcher);
-            if (!claim.claimed) {
-              noteAlreadyHandled(id, 'mempool-list', claim.firstPath);
-              continue;
+      const batch = await fetchUnseenMempoolTxs({
+        ids,
+        fetched: fetchedMempoolIds,
+        inflight: mempoolInflight,
+        concurrency: MEMPOOL_TX_FETCH_CONCURRENCY,
+        cap: MEMPOOL_TX_FETCH_CAP,
+        fetchTx: async (txid) => {
+          try {
+            const res = await fetch(`${base}/tx/${txid}`, { signal: AbortSignal.timeout(8000) });
+            if (!res.ok) {
+              const detail = await res.text().catch(() => '');
+              return { ok: false, status: res.status, error: detail.slice(0, 120) || `HTTP ${res.status}` };
             }
-            try {
-              const res = await fetch(`${base}/tx/${id}`, { signal: AbortSignal.timeout(8000) });
-              if (!res.ok) {
-                releaseHandledTx(id, watcher);
-                continue;
-              }
-              const tx = await res.json();
-              if (!tx?.txid) {
-                releaseHandledTx(id, watcher);
-                continue;
-              }
-              txCache.set(tx.txid, tx);
-              fetched += 1;
-              considerTx(tx, 'mempool-list', { preclaimed: true });
-            } catch {
-              releaseHandledTx(id, watcher);
-            }
+            const tx = await res.json();
+            if (!tx?.txid) return { ok: false, status: res.status, error: 'response had no txid' };
+            return { ok: true, status: res.status, tx };
+          } catch (e) {
+            return { ok: false, status: 0, error: e?.message || 'fetch failed' };
           }
         },
-      );
-      if (workers.length) await Promise.all(workers);
+      });
+      newTxids = batch.newTxids;
+      fetched = batch.fetched;
+      for (const tx of batch.txs) {
+        if (!alive) break;
+        considerTx(tx, 'mempool-list');
+      }
+      if (logActivity) {
+        for (const fail of batch.errors) {
+          stageLog('MONITOR_TX', {
+            txid: fail.txid,
+            reason: 'fetch failed',
+            status: fail.status,
+            error: fail.error,
+            via: 'mempool-list',
+            watcher,
+          });
+        }
+      }
     }
 
     mempoolPolls += 1;
-    if (!logActivity) return;
-    const interesting = http !== 200 || !!error || newTxids > 0;
+    flushAnswerHandled('mempool-list');
+    const interesting = http !== 200 || !!error || newTxids > 0 || fetched > 0;
     const heartbeat = mempoolPolls === 1 || mempoolPolls % MONITOR_POLL_LOG_EVERY === 0;
+    if (!logActivity) return;
     if (!interesting && !heartbeat) return;
     const line = {
       endpoint,
