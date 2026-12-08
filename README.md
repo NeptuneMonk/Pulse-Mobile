@@ -131,7 +131,7 @@ The SDP is encrypted with the same ECIES construction Cthulhu used for SUP priva
 
 ## WebRTC and TURN
 
-`src/config/ice.js` includes Google STUN (`stun.l.google.com` and the two extra Google servers). TURN is added only when `REACT_APP_TURN_URL` is set. There is no built-in public TURN server. Override them at build time:
+`src/config/ice.js` includes Google STUN (`stun.l.google.com` and the two extra Google servers) and the SupGalaxy relay: `stun:supturn.com:3478` plus `turn:supturn.com` on 3478 (UDP and TCP) and 443 (TCP). That relay is the built-in default, including the GitHub Pages build, which sets no environment variables. Replace the TURN entries at build time:
 
 ```
 REACT_APP_TURN_URL=turn:example:3478
@@ -139,7 +139,7 @@ REACT_APP_TURN_USERNAME=
 REACT_APP_TURN_PASSWORD=
 ```
 
-`REACT_APP_TURN_URL` may be a comma-separated list. Set it to `off` for STUN only. These values are baked in by Create React App at build time. Set them as GitHub Actions variables when Pages builds the site.
+`REACT_APP_TURN_URL` may be a comma-separated list. When it is set, those URLs replace the supturn TURN entries and use `REACT_APP_TURN_USERNAME` and `REACT_APP_TURN_PASSWORD`. Set `REACT_APP_TURN_URL=off` to disable TURN. Google STUN and `stun:supturn.com` stay. These values are baked in by Create React App at build time. Leave them unset for the supturn default.
 
 ## Signaling key
 

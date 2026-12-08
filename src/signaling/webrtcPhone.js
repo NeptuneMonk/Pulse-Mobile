@@ -15,7 +15,7 @@ import { Buffer } from 'buffer';
 import { eciesDecrypt, unwrapSEC } from '../crypto/ecies';
 import { buildPrivateMessageTransaction } from './p2fk';
 import { buildAndBroadcast } from './txBuilder';
-import { getIceServers } from '../config/ice';
+import { getIceServers, iceConfigSummary } from '../config/ice';
 import { getMempoolApiBase, getMempoolWsUrl, addressTxsUrl } from '../config/chain';
 import { requestCallMedia } from '../phone/mediaPermissions';
 import { stageLog } from '../phone/callDebugLog';
@@ -46,7 +46,9 @@ function isOutboundTxid(txid) {
  */
 export async function createMediaConnection({ video = false, onWaiting } = {}) {
   const media = await requestCallMedia({ video, onWaiting });
-  const pc = new RTCPeerConnection({ iceServers: getIceServers() });
+  const iceServers = getIceServers();
+  stageLog('ICE_CONFIG', iceConfigSummary(iceServers));
+  const pc = new RTCPeerConnection({ iceServers });
 
   for (const track of media.stream.getTracks()) {
     pc.addTrack(track, media.stream);

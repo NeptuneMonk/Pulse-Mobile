@@ -25,7 +25,6 @@ import { callLog, stageLog } from '../phone/callDebugLog';
 import {
   addressKind, candidateLineReport, parseCandidateFields, redactAddress, redactIceText, sdpSections, summarizeIceReport, summarizeSdp,
 } from '../signaling/sdpIce';
-import { getIceServers } from '../config/ice';
 import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
 import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
@@ -434,10 +433,6 @@ export default function ActiveCall({
       if (localStream.getVideoTracks().length) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
       attachIceLog(pc, startedAt);
-      stageLog('TURN_CONFIG', {
-        servers: getIceServers().map((server) => server.urls),
-        elapsedMs: Date.now() - startedAt,
-      });
 
       callLog('SDP', 'CREATING SDP OFFER...');
       const offerSDP = await createOffer(pc);
@@ -682,10 +677,6 @@ export default function ActiveCall({
       if (localStream.getVideoTracks().length) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
       attachIceLog(pc, startedAt);
-      stageLog('TURN_CONFIG', {
-        servers: getIceServers().map((server) => server.urls),
-        elapsedMs: Date.now() - startedAt,
-      });
 
       let loggedChecking = false;
       pc.onconnectionstatechange = () => {
