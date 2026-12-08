@@ -15,6 +15,7 @@ import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
 import { addCallRecord, updateCallDuration, getCallHistory } from '../phone/callHistory';
 import { callLog, stageLog } from '../phone/callDebugLog';
+import { unlockCallAudio } from '../phone/callTones';
 import CallDebugPanel from '../components/CallDebugPanel';
 import { getChainParams } from '../config/chain';
 import { APP_NAME, APP_TAGLINE, APP_DESCRIPTION } from '../config/brand';
@@ -40,6 +41,25 @@ export default function PulseApp() {
   const identityRef = useRef(null);
   const recentRef = useRef(new Map());
   const callRecordRef = useRef(null);
+
+  useEffect(() => {
+    let done = false;
+    const onGesture = () => {
+      if (done) return;
+      unlockCallAudio().then((ok) => {
+        if (!ok) return;
+        done = true;
+        document.removeEventListener('pointerdown', onGesture, true);
+        document.removeEventListener('keydown', onGesture, true);
+      });
+    };
+    document.addEventListener('pointerdown', onGesture, true);
+    document.addEventListener('keydown', onGesture, true);
+    return () => {
+      document.removeEventListener('pointerdown', onGesture, true);
+      document.removeEventListener('keydown', onGesture, true);
+    };
+  }, []);
 
   useEffect(() => { activeCallRef.current = activeCall; }, [activeCall]);
   useEffect(() => { incomingRef.current = incoming; }, [incoming]);
