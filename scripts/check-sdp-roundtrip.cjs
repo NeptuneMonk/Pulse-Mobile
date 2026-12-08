@@ -25,7 +25,7 @@ Module._extensions['.js'] = function compileSrc(module, filename) {
 };
 
 const { compressSDP, decompressSDP } = require('../src/signaling/sdpCompress');
-const { iceSemantics } = require('../src/signaling/sdpIce');
+const { iceSemantics, sdpSections } = require('../src/signaling/sdpIce');
 const { eciesEncrypt, eciesDecrypt, publicKeyFromPrivate } = require('../src/crypto/ecies');
 
 const OFFER = [
@@ -111,6 +111,7 @@ async function roundTrip(sdp) {
 function assertSameIce(label, original, restored) {
   const before = iceSemantics(original);
   const after = iceSemantics(restored);
+  assert.deepStrictEqual(sdpSections(restored), sdpSections(original), `${label} section order`);
   assert.deepStrictEqual(after.candidates, before.candidates, `${label} candidates`);
   assert.deepStrictEqual(after.ufrag, before.ufrag, `${label} ice-ufrag`);
   assert.deepStrictEqual(after.pwd, before.pwd, `${label} ice-pwd`);
@@ -128,7 +129,19 @@ function assertSameIce(label, original, restored) {
   assertSameIce('offer', OFFER, offer.restored);
   assertSameIce('answer', ANSWER, answer.restored);
   assert.ok(offer.restoredBytes < offer.originalBytes, 'offer shrinks because non-ICE lines are stripped');
+  let remoteCandidates = null;
+  try {
+    const { RTCPeerConnection } = require('werift');
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    await pc.setRemoteDescription({ type: 'offer', sdp: offer.restored });
+    remoteCandidates = (pc.remoteDescription.sdp.match(/a=candidate:/g) || []).length;
+    pc.close();
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    remoteCandidates = 'skipped-no-werift';
+  }
   console.log(JSON.stringify({
+    remoteCandidates,
     result: 'pass',
     offer: { originalBytes: offer.originalBytes, restoredBytes: offer.restoredBytes, candidates: iceSemantics(offer.restored).candidates.length },
     answer: { originalBytes: answer.originalBytes, restoredBytes: answer.restoredBytes, candidates: iceSemantics(answer.restored).candidates.length },
