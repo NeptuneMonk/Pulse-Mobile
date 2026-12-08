@@ -20,13 +20,13 @@ Implemented and not redesigned: caller SDP offer, compress, ECIES, P2FK RING at 
 
 `buildSignedPayload` still puts a Bitcoin-style signature inside the encrypted blob. `decryptCallSignal` calls `stripSigPrefix`, which discards that signature and, if the `SIG` prefix is missing, returns the bytes unchanged (`p2fk.js`). Nothing checks the signer.
 
-Proven on Elektron: nothing. Cthulhu completed real audio and video calls on Bitcoin testnet. Pulse Mobile has not.
+Proven on Elektron: a RING broadcasts, sits in the public backend mempool, confirms, and the other phone can show the incoming alert after confirmation. A completed audio or video call is not proven. Cthulhu completed real audio and video calls on Bitcoin testnet.
 
 ## Conflicts between reports
 
 Current behavior stays in place until the named test says otherwise.
 
-1. **Confirmed signals vs replay.** Elektron recommendation 1: accept a RING or ANSW confirmed in the last 90–120 seconds, because 60-second blocks can confirm a signal before the 4-second poll sees it unconfirmed. Threat model F-09: a captured RING is a valid future ring until an expiry exists, and accepting confirmed history widens that window. **Decision: ACCEPT FOR TESTING behind toggle, default on.** Call Settings "Accept recently confirmed signals (testing)" delivers a confirmed RING or ANSW whose `block_time` is within `RECENT_CONFIRMED_SIGNAL_SEC` (150). Older confirmed signals are still rejected. That age check is the replay guard for this test. It is not F-09: the encrypted plaintext is unchanged. The toggle is read the first time a txid is seen in that page session; a later flip does not replay it. A refresh clears the in-memory txid set, and the 150-second cutoff is what stops an old confirmed RING from ringing again. Owner's concern: a RING older than about 2 minutes is stale for a live call, so if the phone can see the signal only after confirmation, it rings about a minute late on average. This toggle is for measurement, not the final design. Resolving test: retry Stage 2 with the toggle left on. Both phones export logs. Keep phone B in the foreground for at least 3 minutes after broadcast.
+1. **Confirmed signals vs replay.** Elektron recommendation 1: accept a RING or ANSW confirmed in the last 90–120 seconds, because 60-second blocks can confirm a signal before the 4-second poll sees it unconfirmed. Threat model F-09: a captured RING is a valid future ring until an expiry exists, and accepting confirmed history widens that window. **Decision: ACCEPT FOR TESTING behind toggle, default on.** Call Settings "Accept recently confirmed signals (testing)" delivers a confirmed RING or ANSW whose `block_time` is within `RECENT_CONFIRMED_SIGNAL_SEC` (150). Older confirmed signals are still rejected. That age check is the replay guard for this test. It is not F-09: the encrypted plaintext is unchanged. The toggle is read the first time a txid is seen in that page session; a later flip does not replay it. A refresh clears the in-memory txid set, and the 150-second cutoff is what stops an old confirmed RING from ringing again. Owner's concern: a RING older than about 2 minutes is stale for a live call, so if the phone can see the signal only after confirmation, it rings about a minute late on average. This toggle is for measurement, not the final design. Attempt 2 showed B's alert only after confirmation (`source` `recently-confirmed`, age 3s). The 150-second window stays. It is time after `block_time`, not the gap between blocks. Over the last 600 blocks those gaps were mean 68s, median 47s, p90 158s, p99 293s, max 456s, and 17% were over 120s. The caller's no-answer wait is `CALLER_NO_ANSWER_MS` (300s) so a p90 gap still fits. A 456s gap can still time out. That is a testing limit, not a reason to widen the replay window.
 
 2. **547 vs 548 as a direction bit.** Threat model F-04 future hardening: use one dust value for RING and ANSW so an observer cannot tell direction without decrypting. Elektron report: keep 547 and 548, do not go below 547, and change them only if a real `dust` reject appears. **Preserve** 547 and 548. **Decision: DEFER** the single-dust change. Resolving test: Stage 2 must first show that 547 and 548 relay. A privacy measurement of the dust bit is a later test, not a reason to change the marker before that.
 
@@ -103,11 +103,20 @@ The UX review ran before PR #4 was merged. It says the threat model and this log
 | UX-18 | Wake lock while connected. Native incoming-call UI later. | No wake lock. README already says Capacitor is not included. | DEFER | Optional. Do not block the copy work. | Not started | A connected call on a phone that sleeps. | `src/components/ActiveCall.js` | none |
 | UX review, Pulse identity section | The backup control is "Copy WIF (treat this like a password)" on the call screen. | Stale. `SignalingKeyStatus.js` now renders `KeyBackup` (passphrase file and QR, risk sentence) and puts raw WIF in a disclosure. The WIF in `localStorage` is still plaintext. | REJECT | Already replaced in PR #4. Do not move the encrypted backup off the funding card until UX-02's conflict is resolved. The at-rest key is F-06, not this row. | Done | None | `src/components/KeyBackup.js` | PR #4 |
 
+## Stage 2 attempt 2 decisions
+
+| Source | Recommendation | Evidence | Decision | Reason | Status | Test required | Affected files | Related commit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Attempt 2, self-ring | Drop a signal this phone sent. Do not change how the transaction is built. | `buildPrivateMessageTransaction` appends the sender signaling address and `buildAndBroadcast` pays it the same 547 or 548 as every other P2FK output. That is the protocol's last dust output, not change. Change is a separate address above the dust amount. Attempt 2 input `18JNYVZUDEeK62CG2fQG7JZ5XezxV8fBv` is that change address, so an input check against only `1GGXv…` misses it. Earlier RINGs `bc8e970b…`, `20a54241…`, and `b8ab92a5…` also paid 547 to A's own address. | ACCEPT NOW | Receive-side only. Ignore an input that spends our signaling address or our change address, and ignore a txid this page just broadcast. Log `self-sent`. | Done in this pull request | A calls B. A's log shows `self-sent` and no incoming alert for A's own txid. | `src/signaling/webrtcPhone.js`, `src/pages/PulseApp.js` | this pull request |
+| Attempt 2, answerer hangup | Stay in the call after `ANSW_BROADCAST` until ICE connects or the timeout. | B's `CALL_END` was 172ms after `ANSW_BROADCAST`, duration 0, no button. The one-second poll called hang-up as soon as `connectionState` was `failed`. ICE is already checking while the answer is broadcast. | ACCEPT NOW | Do not hang up on `failed` or `disconnected` until the call has connected once. Log `ANSWERER_WAITING`. Every `CALL_END` has `reason`. | Done in this pull request | B answers and the call screen stays up after the answer broadcast. `CALL_END.reason` is set when it does end. | `src/components/ActiveCall.js` | this pull request |
+| Attempt 2, no ringtone | Unlock audio on the first gesture, play the ring, vibrate, keep the alert. | B showed Answer and logged no ring. Mobile autoplay blocks an `AudioContext` created when the alert appears. | ACCEPT NOW | The alert stays. `RINGTONE_PLAY` records ok or the error. | Done in this pull request | Place a call after tapping the page once. B's log has `RINGTONE_PLAY`. | `src/phone/callTones.js`, `src/components/IncomingCallAlert.js`, `src/pages/PulseApp.js` | this pull request |
+| Attempt 2, caller timeout | Wait longer than 90s for the answer. | A's `CALL_TIMEOUT` was 90s (`02:21:12`) and the block was at `02:22:17`. B could not answer in time. | ACCEPT NOW | `CALLER_NO_ANSWER_MS` is 300000. Stage 2 testing, not the final product timer. The answer watcher uses the same recent-confirmed toggle. | Done in this pull request | A stays up past a one-block gap. The log shows the 300s limit if nobody answers. | `src/components/ActiveCall.js` | this pull request |
+| Elektron agent addendum, attempt 2 | Monitor via `/api/mempool/txids` or `/api/mempool/recent`, then `GET /tx/:id`, instead of trusting `/address/:addr/txs` for unconfirmed signals. | B's `/address/:addr/txs` poll stayed at `txCount` 4 from before broadcast through `02:22:15`. The new tx appeared at `02:22:19` already confirmed, `block_time` `1796696537` (`02:22:17Z`), age 3s. `/api/v1/statistics/2h` showed `dcbff5e3` in the backend mempool from `02:20:13` to `02:22:16Z`. The agent's reading of `kutlusoy/elektron-net-electrs` (`bitcoincore-rpc-json` 0.19.0) is that `getmempoolentry` fails to parse without `bip125-replaceable` unless the node runs `-deprecatedrpc=bip125`, so electrs drops mempool txs from address endpoints. That server behavior was not re-checked in this run. `/api/mempool/txids`, `/api/mempool/recent`, and the websocket `mempool-txids` stream bypass electrs. The websocket needs HTTP/1.1. | Awaiting owner decision | Not implemented in the docs commit. REST polling of the mempool list is the proposed test. Websocket later. | Proposed | Owner says whether to build it. | `src/signaling/webrtcPhone.js` | none |
+
 ## Awaiting Tests
 
-- Stage 2 retry, toggle left on (the default). Same call: phone A to @kattacomi, `1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD`, audio only. Both phones export the log. Phone B stays in the foreground for at least 3 minutes after broadcast. B's background section must include `MONITOR_START` with B's address, `MONITOR_POLL` lines, and a `MONITOR_TX` for the new txid. If the tx is only visible after confirmation and B is still open inside 150 seconds of `block_time`, B should also log `MONITOR_ACCEPT` with `source` `recently-confirmed` and show the incoming UI, about a minute late.
-- Whether `/address/:addr/txs` lists a transaction before it confirms. Attempt 1 could not answer this. The retry log is the measurement: `confirmed: false` on `MONITOR_TX` means the mempool row was visible.
-- Whether a 547/548 multi-output transaction is accepted (Stage 2).
+- Another Stage 2 audio call after this pull request, toggle left on. A is `1GGXvLGmBvuRRPPD7JUFs4pWrznnP5SJPg`. B is @kattacomi `1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD`. A should log `self-sent` for its own RING and stay up for 300s. B should show the alert, a `RINGTONE_PLAY` line, and stay on the call after `ANSW_BROADCAST` with `ANSWERER_WAITING`.
+- Whether a mempool-list listener is wanted. See the proposal above. `/address/:addr/txs` did not list `dcbff5e3` while it was unconfirmed.
 - UX T5 before any change to when the microphone prompt appears.
 - mDNS versus raw host candidates before any sentence that says LAN addresses are hidden.
 - Local signature round trip before F-01 rejects live calls.
@@ -162,9 +171,39 @@ Dust 547 was accepted by the network. No dust or fee change.
 
 Follow-up, after this result: conflict 1 is ACCEPT FOR TESTING behind the Call Settings toggle, default on. The 150-second window would have included this RING at confirmation (about 115 seconds after broadcast). It would not have rung B during A's call, because the block was after hangup. It would ring B only if B's app was still polling when the confirmed row became visible. That late ring is what the retry measures. The encrypted payload is unchanged.
 
+### Stage 2 attempt 2 — 2026-12-08
+
+Audio only. A is the owner, signaling address `1GGXvLGmBvuRRPPD7JUFs4pWrznnP5SJPg`. B is @kattacomi, `1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD`. The build under test had the recent-confirmed toggle (default on) and the background monitor. It did not yet have the self-sent filter, the answerer wait, the ringtone unlock, or the 300s caller timeout.
+
+Phone A:
+
+- `RING` txid `dcbff5e33d4453a930b0c581f7344fd1740ffd187996deef040087f17ddd8690` broadcast ok at `02:19:42.126Z`.
+- `RING_CREATED` at about +5.2s, 1997 bytes, 5 candidates, no relay. `ICE_GATHERING_COMPLETE` at about +40s.
+- `NO ANSWER AFTER 90 SECONDS`, `CALL_TIMEOUT` at `02:21:12Z`.
+- At `02:22:20.354Z` A's own log showed `RING_OBSERVED` for that same txid, `from` `18JNYVZUDEeK62CG2fQG7JZ5XezxV8fBv`, dust 547. A's background monitor logged `MONITOR_TX` / `MONITOR_ACCEPT` type RING, `source` `recently-confirmed`, on A's own address.
+- Earlier RINGs `bc8e970b…`, `20a54241…`, and `b8ab92a5…` also each paid 547 to A's own address.
+
+Phone B:
+
+- Polled every 4s. `txCount` stayed 4 from before the broadcast through `02:22:15Z`.
+- At `02:22:19.987Z`, `MONITOR_TX` confirmed, `blockTime` `1796696537` (`02:22:17Z`), `ageSec` 3, `source` `recently-confirmed`, decrypt ok, incoming call from NeptuneMonk. The answer button was on screen. There was no ring sound.
+- B answered at `02:24:04Z`. `RING_DECRYPTED` 1415 bytes. Media ok. Remote audio track attached at `02:24:04.300Z`, before the answer was sent. `ANSW_CREATED` 2508 bytes, 12 candidates. `ANSW_BROADCAST` ok, txid `a6a79dae3c6119fc69c9e0b0b515f53a2207cf55a7e35269740763a276079f6c`, at `02:24:10.458Z`.
+- `HANGUP` 0m 0s and `CALL_END` at `02:24:10.630Z`, 172ms later, with no button press.
+- One `Failed to fetch` (`http` 0) and one HTTP 500 on the monitor.
+
+Conclusion: `GET /address/:addr/txs` did not list this RING while it was unconfirmed. B saw it only as a confirmed transaction, about 3 seconds after the block. `/api/v1/statistics/2h` showed `dcbff5e3` in the backend mempool from `02:20:13Z` to `02:22:16Z`.
+
+Elektron agent addendum, recorded as evidence. The electrs claim is from that agent's reading of source and was not re-verified on the server in this run:
+
+- Explorer electrs is `kutlusoy/elektron-net-electrs`, using `bitcoincore-rpc-json` 0.19.0. `getmempoolentry` fails to parse when the result has no `bip125-replaceable` field unless the node is run with `-deprecatedrpc=bip125`. Mempool transactions are then dropped from the address endpoints.
+- `GET /api/mempool/txids`, `GET /api/mempool/recent`, and the websocket `mempool-txids` stream do not go through that electrs address index. The websocket needs HTTP/1.1.
+- Block gaps over the last 600 blocks: mean 68s, median 47s, p90 158s, p99 293s, max 456s, 17% over 120s.
+
+The 547-to-self output is not a dust bug. The sender signaling address is the last P2FK output and is paid 547 on a RING and 548 on an ANSW. Change is a different address. No transaction-construction change.
+
 ## Current Known Issues
 
-- Websocket and `/address/:addr/txs/mempool` are 404 on the public explorer. The monitor uses `/address/:addr/txs`. Unconfirmed rows are delivered. Confirmed rows are delivered only while the testing toggle is on and `block_time` is within 150 seconds. Unconfirmed inclusion on that endpoint is still unproven. Stage 2 attempt 1 broadcast a real RING (txid `b8ab92a5960eda3c599c086d65a38e79ee376436cb73d9de355968785fd9dabf`) that confirmed about 115s later. Phone B showed no ring and an empty log. See Real-World Test Results.
+- `GET /address/:addr/txs` did not list attempt 2's RING while it was unconfirmed. B's `txCount` stayed 4 until the tx was confirmed. The monitor still polls that URL for the recently-confirmed fallback. `GET /address/:addr/txs/mempool` and the public websocket URL remain 404. See Real-World Test Results.
 - A signal can confirm inside one 60-second block before that poll. Rate unknown.
 - 547 and 548 sit 1 and 2 leptons above the default dust line.
 - Incoming caller identity and the applied answer are not authenticated (F-01, F-02). Stage 5. Not a reason to delay the Stage 2 test.
@@ -175,7 +214,7 @@ Follow-up, after this result: conflict 1 is ACCEPT FOR TESTING behind the Call S
 
 ## Next Milestone
 
-Stage 2 retry. Leave "Accept recently confirmed signals (testing)" on. Phone A calls @kattacomi (`1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD`), audio only. Phone B stays in the foreground for at least 3 minutes after broadcast. Both phones export the call log, including the background monitor section, and the owner pastes both. Do not change ECIES, SDP compression, P2FK encoding, dust values, or transaction construction for that test.
+Stage 2 call on the build that contains the self-sent filter, the answerer wait, the ringtone unlock, and the 300s caller timeout. Leave the recent-confirmed toggle on. Paste both logs. The mempool-list listener is proposed and not built until the owner accepts it.
 
 ## Implementation queue
 
