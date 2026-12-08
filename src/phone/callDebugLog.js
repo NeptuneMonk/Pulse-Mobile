@@ -61,6 +61,11 @@ function isMonitorEntry(entry) {
   return typeof entry?.msg === 'string' && entry.msg.startsWith('MONITOR_');
 }
 
+function isIceEntry(entry) {
+  const msg = entry?.msg || '';
+  return msg.startsWith('ICE_') || msg === 'TURN_RESULT';
+}
+
 /**
  * Get logs as a plain-text string for copy-paste.
  * The background monitor section is always present, including when no call
@@ -68,15 +73,19 @@ function isMonitorEntry(entry) {
  */
 export function exportCallLogs() {
   const entries = getCallLogs();
-  const callEvents = entries.filter((entry) => !isMonitorEntry(entry));
+  const callEvents = entries.filter((entry) => !isMonitorEntry(entry) && !isIceEntry(entry));
   const monitor = entries.filter(isMonitorEntry);
+  const ice = entries.filter(isIceEntry);
   const callBody = callEvents.length
     ? callEvents.map(formatLogEntry).join('\n')
     : '(no call events yet)';
   const monitorBody = monitor.length
     ? monitor.map(formatLogEntry).join('\n')
     : '(no monitor lines yet)';
-  return `=== CALL EVENTS ===\n${callBody}\n\n=== BACKGROUND MONITOR ===\n${monitorBody}`;
+  const iceBody = ice.length
+    ? ice.map(formatLogEntry).join('\n')
+    : '(no ice lines yet)';
+  return `=== CALL EVENTS ===\n${callBody}\n\n=== ICE ===\n${iceBody}\n\n=== BACKGROUND MONITOR ===\n${monitorBody}`;
 }
 
 /** Named Stage 2–4 event. Does not change call behavior. */

@@ -22,6 +22,7 @@ import {
   sdpHasVideo,
 } from '../signaling/webrtcPhone';
 import { callLog, stageLog } from '../phone/callDebugLog';
+import { summarizeIcePairs, summarizeSdp } from '../signaling/sdpIce';
 import { getIceServers } from '../config/ice';
 import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
@@ -46,7 +47,14 @@ function attachIceLog(pc, startedAt) {
   const seen = {};
   pc.addEventListener('icecandidate', (event) => {
     if (!event.candidate) {
+      const relay = seen.relay || 0;
       stageLog('ICE_GATHERING_COMPLETE', { counts: seen, elapsedMs: Date.now() - startedAt });
+      stageLog('TURN_RESULT', {
+        result: relay > 0 ? 'ok' : 'none',
+        relay,
+        counts: seen,
+        elapsedMs: Date.now() - startedAt,
+      });
       return;
     }
     const typ = event.candidate.type || 'other';
@@ -55,6 +63,19 @@ function attachIceLog(pc, startedAt) {
       stageLog('ICE_CANDIDATE_TYPE', { typ, elapsedMs: Date.now() - startedAt });
     }
   });
+}
+
+function logSdpIce(role, sdp) {
+  stageLog('ICE_SDP', { role, ...summarizeSdp(sdp) });
+}
+
+async function logIcePairs(pc, why) {
+  try {
+    const stats = await pc.getStats();
+    stageLog('ICE_PAIRS', { why, pairs: summarizeIcePairs(stats) });
+  } catch (e) {
+    stageLog('ICE_PAIRS', { why, error: e?.message || 'getStats failed' });
+  }
 }
 
 function resolveImageUrl(ref) {
@@ -366,6 +387,7 @@ export default function ActiveCall({
         relay: offerSDP.includes(' typ relay') || offerSDP.includes('relay'),
         elapsedMs: Date.now() - startedAt,
       });
+      logSdpIce('local-offer', offerSDP);
 
       // Log ICE candidates for debugging
       const candidateCount = (offerSDP.match(/a=candidate/g) || []).length;
@@ -419,6 +441,7 @@ export default function ActiveCall({
             if (decrypted?.type === 'ANSW') {
               callLog('SDP', `ANSW DECRYPTED — ${decrypted.sdp.length} bytes`);
               stageLog('ANSW_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
+              logSdpIce('remote-answer', decrypted.sdp);
               stageLog('MONITOR_DECRYPT', { txid: signal.txid, type: 'ANSW', ok: true });
               if (hungUpRef.current) {
                 stageLog('MONITOR_TX', { txid: signal.txid, type: 'ANSW', reason: 'stale' });
@@ -471,12 +494,15 @@ export default function ActiveCall({
           stageLog('WEBRTC_CONNECTED', { connection: s, elapsedMs: Date.now() - startedAt });
         } else {
           stageLog('PEER_CONNECTION', { connection: s, elapsedMs: Date.now() - startedAt });
+          if (s === 'failed') logIcePairs(pc, 'peer-connection-failed');
         }
       };
 
       pc.oniceconnectionstatechange = () => {
-        callLog('ICE', `ICE STATE: ${pc.iceConnectionState}`);
-        stageLog('ICE_STATE', { ice: pc.iceConnectionState, elapsedMs: Date.now() - startedAt });
+        const ice = pc.iceConnectionState;
+        callLog('ICE', `ICE STATE: ${ice}`);
+        stageLog('ICE_STATE', { ice, elapsedMs: Date.now() - startedAt });
+        if (ice === 'failed' || ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
       };
 
       const thisPC = pc;
@@ -531,6 +557,7 @@ export default function ActiveCall({
         }
         callLog('SDP', `RING DECRYPTED — ${decrypted.sdp.length} bytes`);
         stageLog('RING_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
+        logSdpIce('remote-offer', decrypted.sdp);
         offerSDP = decrypted.sdp;
         incomingVideo = sdpHasVideo(decrypted.sdp);
         replyAddress = decrypted.callerAddress || contact.address;
@@ -584,6 +611,7 @@ export default function ActiveCall({
         relay: answerSDP.includes('relay'),
         elapsedMs: Date.now() - startedAt,
       });
+      logSdpIce('local-answer', answerSDP);
 
       // Log ICE candidates in the SDP for debugging
       const candidateCount = (answerSDP.match(/a=candidate/g) || []).length;
@@ -600,12 +628,15 @@ export default function ActiveCall({
           stageLog('WEBRTC_CONNECTED', { connection: s, elapsedMs: Date.now() - startedAt });
         } else {
           stageLog('PEER_CONNECTION', { connection: s, elapsedMs: Date.now() - startedAt });
+          if (s === 'failed') logIcePairs(pc, 'peer-connection-failed');
         }
       };
 
       pc.oniceconnectionstatechange = () => {
-        callLog('ICE', `ICE STATE: ${pc.iceConnectionState}`);
-        stageLog('ICE_STATE', { ice: pc.iceConnectionState, elapsedMs: Date.now() - startedAt });
+        const ice = pc.iceConnectionState;
+        callLog('ICE', `ICE STATE: ${ice}`);
+        stageLog('ICE_STATE', { ice, elapsedMs: Date.now() - startedAt });
+        if (ice === 'failed' || ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
       };
 
       if (!replyPKX || !replyPKY) {
