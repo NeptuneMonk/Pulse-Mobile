@@ -105,8 +105,8 @@ The UX review ran before PR #4 was merged. It says the threat model and this log
 
 ## Awaiting Tests
 
-- Stage 2, `STAGE2_TEST_PLAN.md`. No txid, no log, no ICE result exists.
-- T3 confirm-before-seen rate (conflict 1).
+- Stage 2 retry. Attempt 1 is recorded under Real-World Test Results. Phone B's log was empty, so the retry needs the background monitor section from both phones.
+- T3 confirm-before-seen rate (conflict 1). Attempt 1 does not measure it: the tx confirmed about 115s after broadcast, which was after hangup, and the endpoint was not observed while the tx was unconfirmed.
 - Whether a 547/548 multi-output transaction is accepted (Stage 2).
 - UX T5 before any change to when the microphone prompt appears.
 - mDNS versus raw host candidates before any sentence that says LAN addresses are hidden.
@@ -134,11 +134,35 @@ The UX review ran before PR #4 was merged. It says the threat model and this log
 
 ## Real-World Test Results
 
-None. This reconciliation did not place a call.
+### Stage 2 attempt 1 — 2026-12-08 ~01:56Z
+
+Audio only. Phone A (owner) called @kattacomi. Phone B address `1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD`. No application change had been made for this attempt. The monitor still skipped every confirmed transaction and wrote nothing unless a call was already on screen.
+
+Phone A log:
+
+- Media permission succeeded.
+- ICE candidates in the offer: host and srflx. No relay candidates. 5 candidates.
+- `RING_CREATED` 1998 bytes at about +5.2s. The offer waited about 5s for ICE gathering.
+- `RING_BROADCAST` ok at `2026-12-08T01:56:49.973Z`.
+- txid `b8ab92a5960eda3c599c086d65a38e79ee376436cb73d9de355968785fd9dabf`.
+- No ANSW. Hangup at `2026-12-08T01:57:51Z`.
+
+Explorer, checked by the integrator after the call:
+
+- The transaction has 91 outputs. It pays B one 547-lepton output.
+- Input address `1GGXvLGmBvuRRPPD7JUFs4pWrznnP5SJPg`.
+- Confirmed in block 344707. `block_time` `2026-12-08T01:58:44Z`, about 115 seconds after broadcast and after A's hangup.
+- It is listed in `/api/address/1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD/txs` as confirmed.
+
+Phone B: the app was open and in the foreground. No ring and no incoming UI. The exported log was empty. At that build the log recorded nothing outside a call, so an idle phone could not show whether the poll ran.
+
+Unresolved: whether `/address/:addr/txs` ever lists an unconfirmed transaction. At check time `/api/mempool` returned count 0 and `/api/mempool/recent` returned `[]`, so that could not be tested. Attempt 1 does not prove the confirmed-filter caused the miss during the call. The transaction was still unconfirmed from broadcast until after hangup. If B stayed open through `01:58:44Z`, the filter would then drop the RING and the old log would still be empty.
+
+Dust 547 was accepted by the network. No dust or fee change.
 
 ## Current Known Issues
 
-- Websocket and `/address/:addr/txs/mempool` are 404 on the public explorer. The monitor uses `/address/:addr/txs` and skips confirmed transactions. Unconfirmed inclusion is unproven.
+- Websocket and `/address/:addr/txs/mempool` are 404 on the public explorer. The monitor uses `/address/:addr/txs` and skips confirmed transactions. Unconfirmed inclusion is unproven. Stage 2 attempt 1 broadcast a real RING (txid `b8ab92a5960eda3c599c086d65a38e79ee376436cb73d9de355968785fd9dabf`) that confirmed about 115s later. Phone B showed no ring and an empty log. See Real-World Test Results.
 - A signal can confirm inside one 60-second block before that poll. Rate unknown.
 - 547 and 548 sit 1 and 2 leptons above the default dust line.
 - Incoming caller identity and the applied answer are not authenticated (F-01, F-02). Stage 5. Not a reason to delay the Stage 2 test.
@@ -155,7 +179,7 @@ Stage 2. The owner runs `docs/agents/STAGE2_TEST_PLAN.md` and pastes both call l
 
 Separate commits. Do not start these during the Stage 2 test itself.
 
-1. **Stage 2, no code.** Owner test. If the log shows `dust` or another policy reject, stop and record the string before any dust edit.
+1. **Stage 2 attempt 1 is recorded.** The RING was accepted by Elektron (547 leptons, 91 outputs, confirmed in block 344707). Phone B's log was empty. Next is a retry with the background monitor log, not a dust change.
 2. **Stage 2, only if T3 says signals are missed.** Accept confirmed RING/ANSW from the last one or two blocks, and only in the same change as an expiry check. Otherwise leave the filter.
 3. **Stage 5, verifier only.** F-01 and F-02: require `SIG`, recover the key, bind RING to the claimed address and key, bind ANSW to the dialed contact. No new plaintext fields. Unit round trip first, then one two-device call.
 4. **Stage 5, next commit.** F-03: reject a Pulse ID whose public key does not match `a`.
