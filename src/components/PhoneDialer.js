@@ -10,6 +10,8 @@ import { FiPhone, FiPhoneOff, FiMic, FiMicOff, FiVideo, FiX, FiSearch, FiLock, F
 import { toast } from 'sonner';
 import { playVoicemailBeep, stopAllTones } from '../phone/callTones';
 import { preflightMicrophone, requestUserMedia, stopMediaStream, permissionMessage } from '../phone/mediaPermissions';
+import { callerStartIsCurrent, clearedCallerUi, nextCallerGeneration } from '../phone/callerUi';
+import { stageLog } from '../phone/callDebugLog';
 import { APP_NAME } from '../config/brand';
 
 function resolveImageUrl(ref) {
@@ -51,6 +53,9 @@ export default function PhoneDialer({
   const vmRecorderRef = useRef(null);
   const vmChunksRef = useRef([]);
   const vmTimerRef = useRef(null);
+  const startTimerRef = useRef(null);
+  const callerGenerationRef = useRef(0);
+  const callerActiveRef = useRef(false);
 
   // Check microphone on mount
   useEffect(() => {
@@ -81,13 +86,48 @@ export default function PhoneDialer({
   // Recipient call-settings lived on the Cthulhu backend. Pulse Mobile places the
   // mempool-signaled call directly. The recipient client applies its own
   // local accept / answering-machine policy when the RING arrives.
+  const clearCallerUi = useCallback((reason) => {
+    const hadCallerUi = callerActiveRef.current || startTimerRef.current != null;
+    callerGenerationRef.current = nextCallerGeneration(callerGenerationRef.current);
+    clearTimeout(startTimerRef.current);
+    startTimerRef.current = null;
+    stopAllTones();
+    if (vmRecorderRef.current?.state === 'recording') vmRecorderRef.current.stop();
+    clearInterval(vmTimerRef.current);
+    const cleared = clearedCallerUi();
+    callerActiveRef.current = false;
+    setCalling(cleared.calling);
+    setCallState(cleared.callState);
+    setSelectedContact(cleared.selectedContact);
+    setRecipientSettings(cleared.recipientSettings);
+    setVmRecording(false);
+    setVmDuration(0);
+    if (hadCallerUi) stageLog('UI_RESET', { reason, surface: 'dialer' });
+  }, []);
+
+  useEffect(() => {
+    callerActiveRef.current = calling || callState !== 'idle';
+  }, [calling, callState]);
+
   const initiateCall = useCallback(async (contact, callType) => {
+    const generation = nextCallerGeneration(callerGenerationRef.current);
+    callerGenerationRef.current = generation;
+    callerActiveRef.current = true;
     setCallState('ringing');
     setCalling(true);
-    setTimeout(() => {
+    clearTimeout(startTimerRef.current);
+    startTimerRef.current = setTimeout(() => {
+      startTimerRef.current = null;
+      if (!callerStartIsCurrent(generation, callerGenerationRef.current)) return;
       onCall(contact, callType);
     }, 600);
   }, [onCall]);
+
+  useEffect(() => {
+    if (isOpen) return undefined;
+    clearCallerUi('dialer-closed');
+    return undefined;
+  }, [isOpen, clearCallerUi]);
 
   const leaveVoicemail = useCallback((contact) => {
     if (micPhase === 'waiting') { toast.error('Still waiting for microphone permission'); return; }
@@ -109,19 +149,8 @@ export default function PhoneDialer({
   }, [micAvailable, initiateCall]);
 
   const hangUp = useCallback(() => {
-    stopAllTones();
-    // Stop any active VM recording
-    if (vmRecorderRef.current?.state === 'recording') {
-      vmRecorderRef.current.stop();
-    }
-    clearInterval(vmTimerRef.current);
-    setCalling(false);
-    setCallState('idle');
-    setSelectedContact(null);
-    setRecipientSettings(null);
-    setVmRecording(false);
-    setVmDuration(0);
-  }, []);
+    clearCallerUi('cancel-before-answer');
+  }, [clearCallerUi]);
 
   // Start voicemail recording
   const startVmRecording = useCallback(async () => {
