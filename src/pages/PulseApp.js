@@ -13,8 +13,10 @@ import { decodePulseId } from '../contacts/pulseId';
 import PulseIdCard from '../components/PulseIdCard';
 import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
+import { isCallBusy } from '../signaling/signalGate';
 import { addCallRecord, updateCallDuration, getCallHistory } from '../phone/callHistory';
 import { callLog, stageLog } from '../phone/callDebugLog';
+import { unlockCallAudio } from '../phone/callTones';
 import CallDebugPanel from '../components/CallDebugPanel';
 import { getChainParams } from '../config/chain';
 import { APP_NAME, APP_TAGLINE, APP_DESCRIPTION } from '../config/brand';
@@ -40,6 +42,25 @@ export default function PulseApp() {
   const identityRef = useRef(null);
   const recentRef = useRef(new Map());
   const callRecordRef = useRef(null);
+
+  useEffect(() => {
+    let done = false;
+    const onGesture = () => {
+      if (done) return;
+      unlockCallAudio().then((ok) => {
+        if (!ok) return;
+        done = true;
+        document.removeEventListener('pointerdown', onGesture, true);
+        document.removeEventListener('keydown', onGesture, true);
+      });
+    };
+    document.addEventListener('pointerdown', onGesture, true);
+    document.addEventListener('keydown', onGesture, true);
+    return () => {
+      document.removeEventListener('pointerdown', onGesture, true);
+      document.removeEventListener('keydown', onGesture, true);
+    };
+  }, []);
 
   useEffect(() => { activeCallRef.current = activeCall; }, [activeCall]);
   useEffect(() => { incomingRef.current = incoming; }, [incoming]);
@@ -75,6 +96,12 @@ export default function PulseApp() {
     if (!identity) return undefined;
     const monitor = createCallMonitor(identity.address, chain.id, async (signal) => {
       if (signal.type !== 'RING') return;
+      const phase = incomingRef.current ? 'ringing' : activeCallRef.current ? 'active' : 'idle';
+      if (isCallBusy(phase)) {
+        stageLog('MONITOR_TX', { txid: signal.txid, reason: 'busy', type: 'RING' });
+        callLog('WARN', `busy — ignoring RING ${signal.txid}`);
+        return;
+      }
       stageLog('RING_OBSERVED', { txid: signal.txid, from: signal.from, dust: signal.dustValue });
       const me = identityRef.current;
       if (!me) return;
@@ -115,19 +142,6 @@ export default function PulseApp() {
           reason: `decrypt failed: ${e.message}`,
         });
       }
-
-      if (activeCallRef.current) {
-        const peer = activeCallRef.current.contact?.address;
-        if (peer && callerAddr === peer && me.address > callerAddr) {
-          callLog('WARN', 'GLARE — yielding to incoming RING');
-          setActiveCall(null);
-          activeCallRef.current = null;
-        } else {
-          callLog('WARN', 'RING ignored: already in a call');
-          return;
-        }
-      }
-      if (incomingRef.current) return;
 
       const known = findContact([callerAddr, signal.from, ...(signal.inputAddresses || [])]);
       const callerInfo = known
@@ -197,7 +211,10 @@ export default function PulseApp() {
 
       setIncoming({ signal, callerInfo });
       callLog('INFO', `Incoming call from ${callerInfo.urn}`);
-    }, { logActivity: true });
+    }, {
+      logActivity: true,
+      ownInputAddresses: [identity.address, identity.changeAddress].filter(Boolean),
+    });
     monitor.connect();
     return () => monitor.disconnect();
   }, [identity, chain.id, findContact, refreshLists]);

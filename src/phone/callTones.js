@@ -13,6 +13,25 @@ function getCtx() {
   return audioCtx;
 }
 
+/**
+ * Call from the first tap or keypress. Mobile browsers ignore later
+ * ringtone playback until a gesture has resumed the audio context.
+ */
+export function unlockCallAudio() {
+  try {
+    const ctx = getCtx();
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    try { src.start(0); } catch { /* context not ready */ }
+    const pending = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
+    return pending.then(() => ctx.state === 'running').catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 // Play a tone at given frequency for given duration
 function playTone(freq, duration, volume = 0.15, type = 'sine') {
   const ctx = getCtx();
@@ -63,18 +82,49 @@ export function stopDialingTone() {
 // --- INCOMING RING TONE ---
 // Two-tone alert: alternating 800/1000 Hz beeps
 let ringtoneInterval = null;
-export function startRingtone() {
-  stopRingtone();
-  const ring = () => {
-    playTone(800, 0.15, 0.12);
-    setTimeout(() => playTone(1000, 0.15, 0.12), 200);
-    setTimeout(() => playTone(800, 0.15, 0.12), 400);
+let vibrateTimer = null;
+
+function startVibrate() {
+  stopVibrate();
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  const pattern = [200, 100, 200, 100, 400];
+  const pulse = () => {
+    try { navigator.vibrate(pattern); } catch { /* this device does not vibrate */ }
   };
-  ring();
-  ringtoneInterval = setInterval(ring, 2500);
+  pulse();
+  vibrateTimer = setInterval(pulse, 2500);
+}
+
+function stopVibrate() {
+  if (vibrateTimer) {
+    clearInterval(vibrateTimer);
+    vibrateTimer = null;
+  }
+  try { navigator.vibrate?.(0); } catch { /* ignore */ }
+}
+
+export async function startRingtone() {
+  stopRingtone();
+  startVibrate();
+  try {
+    const ctx = getCtx();
+    if (ctx.state === 'suspended') await ctx.resume();
+    if (ctx.state !== 'running') throw new Error(`audio context ${ctx.state}`);
+    const ring = () => {
+      playTone(800, 0.15, 0.12);
+      setTimeout(() => playTone(1000, 0.15, 0.12), 200);
+      setTimeout(() => playTone(800, 0.15, 0.12), 400);
+    };
+    ring();
+    ringtoneInterval = setInterval(ring, 2500);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e?.message || 'ringtone failed' };
+  }
 }
 export function stopRingtone() {
   if (ringtoneInterval) { clearInterval(ringtoneInterval); ringtoneInterval = null; }
+  stopVibrate();
 }
 
 // --- CONNECTED BEEP ---

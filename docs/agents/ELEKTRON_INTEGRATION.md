@@ -428,3 +428,13 @@ These are recommendations for the Lead. Nothing has been implemented. "Change" m
 - `src/config/chain.js`: `getMempoolApiBase`, `getMempoolWsUrl` (self-hosted explorer)
 - `src/signaling/p2fk.js`: no change recommended
 - `src/crypto/ecies.js`, WebRTC code: no change recommended
+
+## Addendum after Stage 2 attempt 2 (2026-12-08)
+
+Recorded by the lead from the Elektron agent's notes and from the call logs. This addendum does not change the recommendations above. The electrs parsing claim is the agent's reading of source. It was not re-checked against the running explorer in this run.
+
+- `GET /address/:addr/txs` on the public explorer did not list RING `dcbff5e33d4453a930b0c581f7344fd1740ffd187996deef040087f17ddd8690` while it was unconfirmed. Phone B polled every 4s and `txCount` stayed 4 from before `02:19:42Z` through `02:22:15Z`. The same tx was visible at `02:22:19.987Z` already confirmed, `block_time` `1796696537` (`02:22:17Z`).
+- `GET /api/v1/statistics/2h` showed that txid in the backend mempool from `02:20:13Z` to `02:22:16Z`.
+- Agent's source note: `kutlusoy/elektron-net-electrs` uses `bitcoincore-rpc-json` 0.19.0. `getmempoolentry` fails to parse a result that has no `bip125-replaceable` field unless the node runs `-deprecatedrpc=bip125`. Those mempool txs are then omitted from address endpoints.
+- `GET /api/mempool/txids`, `GET /api/mempool/recent`, and the websocket `mempool-txids` stream do not use that address index. The websocket needs HTTP/1.1, so it is the riskier client.
+- Block gaps over the last 600 blocks, as reported with this attempt: mean 68s, median 47s, p90 158s, p99 293s, max 456s, 17% over 120s.

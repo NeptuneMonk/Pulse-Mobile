@@ -5,6 +5,7 @@
 import React, { useState, useEffect } from 'react';
 import { FiPhone, FiPhoneOff } from 'react-icons/fi';
 import { startRingtone, stopRingtone } from '../phone/callTones';
+import { stageLog } from '../phone/callDebugLog';
 
 function resolveImageUrl(ref) {
   if (!ref) return null;
@@ -30,10 +31,20 @@ export default function IncomingCallAlert({
   const [countdown, setCountdown] = useState(autoDeclineSeconds);
   const [ringing, setRinging] = useState(true);
 
-  // Start ringtone on mount, stop on unmount or answer
+  // Start ringtone on mount, stop on unmount or answer.
+  // The alert stays on screen either way.
   useEffect(() => {
-    startRingtone();
-    return () => stopRingtone();
+    let cancelled = false;
+    startRingtone().then((result) => {
+      if (cancelled) return;
+      stageLog('RINGTONE_PLAY', result.ok
+        ? { ok: true }
+        : { ok: false, error: result.error || 'ringtone failed' });
+    });
+    return () => {
+      cancelled = true;
+      stopRingtone();
+    };
   }, []);
 
   // Countdown timer

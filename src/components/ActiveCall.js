@@ -24,12 +24,23 @@ import {
 import { callLog, stageLog } from '../phone/callDebugLog';
 import { getIceServers } from '../config/ice';
 import { permissionMessage } from '../phone/mediaPermissions';
+import { getChangeAddress } from '../signaling/txBuilder';
+import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
+import { claimHandledTx } from '../signaling/signalGate';
 import { fullscreenSupported, isFullscreen as fullscreenActive, enterFullscreen, exitFullscreen } from '../phone/fullscreen';
 import {
   startDialingTone, stopDialingTone,
   playConnectedTone, playHangupTone,
   stopAllTones,
 } from '../phone/callTones';
+
+/**
+ * Stage 2 testing only. Elektron block gaps over the last 600 blocks were
+ * mean 68s, median 47s, p90 158s, p99 293s, max 456s. 300s covers p90 and
+ * almost p99. The 150s recent-confirmed window is how long AFTER block_time
+ * we still accept a signal, not the gap between blocks, so it stays 150.
+ */
+const CALLER_NO_ANSWER_MS = 300000;
 
 function attachIceLog(pc, startedAt) {
   const seen = {};
@@ -93,6 +104,8 @@ export default function ActiveCall({
   const analyserRef = useRef(null);
   const animFrameRef = useRef(null);
   const hungUpRef = useRef(false);
+  const wasConnectedRef = useRef(false);
+  const reportedWaitRef = useRef('');
   const startedRef = useRef(false);
   const containerRef = useRef(null);
   const answerAppliedRef = useRef(false);
@@ -125,6 +138,8 @@ export default function ActiveCall({
       if (!pc || hungUpRef.current) return;
       const state = pc.connectionState;
       if (state === 'connected') {
+        wasConnectedRef.current = true;
+        reportedWaitRef.current = '';
         setCallState(prev => {
           if (prev !== 'connected') {
             callLog('ICE', 'P2P DIRECT LINK ESTABLISHED');
@@ -132,9 +147,21 @@ export default function ActiveCall({
           }
           return 'connected';
         });
-      } else if (state === 'failed') {
+      } else if (state === 'failed' && wasConnectedRef.current) {
         callLog('ICE', 'DIRECT LINK FAILED');
-        hangUpRef.current();
+        hangUpRef.current('ice-failed');
+      } else if (state === 'failed' || state === 'disconnected') {
+        // ICE starts while the answer is still being broadcast. A not-yet
+        // connected peer often reports failed within a second of ANSW_BROADCAST.
+        // Stay on the call and let the timeout decide.
+        if (reportedWaitRef.current !== state) {
+          reportedWaitRef.current = state;
+          stageLog('ICE_WAITING', {
+            connection: state,
+            ice: pc.iceConnectionState,
+            reason: 'staying in the call until the timeout',
+          });
+        }
       }
     };
     const interval = setInterval(check, 1000);
@@ -217,7 +244,7 @@ export default function ActiveCall({
       const maxMs = (answeringMachine.maxSeconds || 15) * 1000;
       timer = setTimeout(() => {
         if (recorder && recorder.state === 'recording') recorder.stop();
-        hangUpRef.current();
+        hangUpRef.current('answering-machine');
       }, maxMs);
     };
     run();
@@ -363,15 +390,21 @@ export default function ActiveCall({
 
       // ── ANSWER MONITORING ───────────────────────────────────────
       callLog('INFO', 'MONITORING FOR ANSWER VIA ELEKTRON MEMPOOL...');
+      stageLog('ANSW_WATCH', {
+        acceptRecentConfirmed: loadSettings().accept_recent_confirmed === true,
+        windowSec: RECENT_CONFIRMED_SIGNAL_SEC,
+      });
       const monitor = createCallMonitor(userAddress, network, async (signal) => {
         const signalAddrs = [signal.from, ...(signal.inputAddresses || [])];
         if (signalAddrs.includes(userAddress)) return;
         if (signal.type === 'ANSW') {
-          // Guard: only apply the first answer — ignore duplicates/stale answers
           if (answerAppliedRef.current) {
-            callLog('WARN', `DUPLICATE ANSW IGNORED (answer already applied) | txid=${signal.txid?.slice(0, 12)}`);
+            stageLog('MONITOR_TX', { txid: signal.txid, type: 'ANSW', reason: 'answer already applied' });
+            callLog('WARN', 'answer already applied');
             return;
           }
+          answerAppliedRef.current = true;
+          let appliedRemote = false;
           try {
             callLog('RX', 'ANSW DETECTED IN MEMPOOL — DECRYPTING...');
             stageLog('ANSW_OBSERVED', { txid: signal.txid, from: signal.from, elapsedMs: Date.now() - startedAt });
@@ -380,7 +413,7 @@ export default function ActiveCall({
               callLog('SDP', `ANSW DECRYPTED — ${decrypted.sdp.length} bytes`);
               stageLog('ANSW_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
               stageLog('MONITOR_DECRYPT', { txid: signal.txid, type: 'ANSW', ok: true });
-              answerAppliedRef.current = true;
+              appliedRemote = true;
               await applyAnswer(pc, decrypted.sdp);
               setCallState('connecting');
               callLog('ICE', 'REMOTE SDP APPLIED — ICE IN PROGRESS');
@@ -391,6 +424,7 @@ export default function ActiveCall({
                 ok: false,
                 reason: 'decrypt failed: empty payload',
               });
+              answerAppliedRef.current = false;
             }
           } catch (e) {
             callLog('ERROR', `ANSW FAILED: ${e.message}`);
@@ -400,10 +434,11 @@ export default function ActiveCall({
               ok: false,
               reason: `decrypt failed: ${e.message}`,
             });
-            // If apply failed, allow retry with next answer
-            answerAppliedRef.current = false;
+            if (!appliedRemote) answerAppliedRef.current = false;
           }
         }
+      }, {
+        ownInputAddresses: [userAddress, getChangeAddress(wif)].filter(Boolean),
       });
       monitorRef.current = monitor;
       monitor.connect();
@@ -429,21 +464,34 @@ export default function ActiveCall({
       const thisPC = pc;
       setTimeout(() => {
         if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
-        callLog('WARN', 'NO ANSWER AFTER 90 SECONDS');
-        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt });
-        hangUp();
-      }, 90000);
+        callLog('WARN', `NO ANSWER AFTER ${CALLER_NO_ANSWER_MS / 1000} SECONDS`);
+        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'no-answer', limitMs: CALLER_NO_ANSWER_MS });
+        hangUp('no-answer');
+      }, CALLER_NO_ANSWER_MS);
 
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'outgoing', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `OUTGOING CALL FAILED: ${e.message}`);
-      setCallState('ended');
+      hangUp('outgoing-failed');
     }
   }, [contact, wif, userAddress, network, privateKeyBytes, callType, setupRemoteStream, attachLocalVideo]);
 
   // ── INCOMING CALL ────────────────────────────────────────────────
   const answerIncomingCall = useCallback(async () => {
     if (!incomingSignal) return;
+    if (incomingSignal.txid) {
+      const built = claimHandledTx(incomingSignal.txid, 'answer-build', 'answerer');
+      if (!built.claimed) {
+        stageLog('MONITOR_TX', {
+          txid: incomingSignal.txid,
+          reason: 'busy',
+          detail: 'already answered',
+          firstPath: built.firstPath,
+          secondPath: 'answer-build',
+        });
+        return;
+      }
+    }
     const caller = contact.urn || contact.address?.slice(0, 12);
     const startedAt = Date.now();
     callLog('INFO', '═══════════════════════════════════════');
@@ -460,7 +508,7 @@ export default function ActiveCall({
         const decrypted = await decryptCallSignal(incomingSignal, privateKeyBytes);
         if (!decrypted || decrypted.type !== 'RING') {
           callLog('ERROR', 'INVALID CALL SIGNAL');
-          setCallState('ended');
+          hangUp('invalid-signal');
           return;
         }
         callLog('SDP', `RING DECRYPTED — ${decrypted.sdp.length} bytes`);
@@ -544,7 +592,7 @@ export default function ActiveCall({
 
       if (!replyPKX || !replyPKY) {
         callLog('ERROR', 'NO CALLER KEYS — CANNOT ENCRYPT ANSW');
-        setCallState('ended');
+        hangUp('missing-caller-keys');
         return;
       }
       callLog('TX', 'BROADCASTING ANSW VIA ELEKTRON MEMPOOL...');
@@ -552,6 +600,11 @@ export default function ActiveCall({
         const answResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, answerSDP, wif, network);
         callLog('TX', 'ANSW BROADCAST SUCCESS', { txid: answResult?.txid });
         stageLog('ANSW_BROADCAST', { ok: true, txid: answResult?.txid || null, elapsedMs: Date.now() - startedAt });
+        stageLog('ANSWERER_WAITING', {
+          txid: answResult?.txid || null,
+          connection: pc.connectionState,
+          ice: pc.iceConnectionState,
+        });
         setCallState('connecting');
       } catch (e) {
         const msg = e.message || '';
@@ -563,6 +616,13 @@ export default function ActiveCall({
           if (hungUpRef.current) return;
           const retryResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, pc.localDescription?.sdp || answerSDP, wif, network);
           callLog('TX', 'ANSW RETRY SUCCESS', { txid: retryResult?.txid });
+          stageLog('ANSW_BROADCAST', { ok: true, txid: retryResult?.txid || null, retry: true, elapsedMs: Date.now() - startedAt });
+          stageLog('ANSWERER_WAITING', {
+            txid: retryResult?.txid || null,
+            connection: pc.connectionState,
+            ice: pc.iceConnectionState,
+            retry: true,
+          });
           setCallState('connecting');
         } else {
           throw e;
@@ -573,13 +633,14 @@ export default function ActiveCall({
       setTimeout(() => {
         if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
         callLog('WARN', 'CONNECTION TIMEOUT 90s');
-        hangUp();
+        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'connection-timeout' });
+        hangUp('connection-timeout');
       }, 90000);
 
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'incoming', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `INCOMING CALL FAILED: ${e.message}`);
-      setCallState('ended');
+      hangUp('incoming-failed');
     }
   }, [incomingSignal, contact, wif, network, privateKeyBytes, setupRemoteStream, attachLocalVideo]);
 
@@ -592,11 +653,12 @@ export default function ActiveCall({
   }, []);
 
   // Hang up
-  const hangUp = useCallback(() => {
+  const hangUp = useCallback((reason = 'user') => {
     if (hungUpRef.current) return;
     hungUpRef.current = true;
-    callLog('INFO', `HANGUP — ${Math.floor(duration / 60)}m ${duration % 60}s`);
-    stageLog('CALL_END', { durationSec: duration });
+    const why = typeof reason === 'string' && reason ? reason : 'user';
+    callLog('INFO', `HANGUP — ${Math.floor(duration / 60)}m ${duration % 60}s — ${why}`);
+    stageLog('CALL_END', { durationSec: duration, reason: why });
     if (monitorRef.current) monitorRef.current.disconnect();
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     if (analyserRef.current?.ctx) analyserRef.current.ctx.close().catch(() => {});
@@ -696,7 +758,7 @@ export default function ActiveCall({
             data-testid="call-perm-retry">
             RETRY
           </button>
-          <button type="button" onClick={() => onEnd()}
+          <button type="button" onClick={() => hangUp('dismissed')}
             className="min-h-[44px] px-4 py-2 rounded border border-green-900/30 text-green-500 text-[10px] font-mono"
             data-testid="call-perm-dismiss">
             DISMISS
@@ -880,7 +942,7 @@ export default function ActiveCall({
         )}
 
         {/* Hang up */}
-        <button onClick={hangUp}
+        <button onClick={() => hangUp('user')}
           className="w-12 h-12 rounded-full bg-red-900/60 border-2 border-red-600/40 flex items-center justify-center hover:bg-red-800/60 transition-all"
           data-testid="call-hangup-btn">
           <FiPhoneOff size={20} className="text-red-400" />
