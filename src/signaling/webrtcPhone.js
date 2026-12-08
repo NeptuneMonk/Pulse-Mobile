@@ -18,6 +18,8 @@ import { buildAndBroadcast } from './txBuilder';
 import { getIceServers } from '../config/ice';
 import { getMempoolWsUrl, addressTxsUrl } from '../config/chain';
 import { requestCallMedia } from '../phone/mediaPermissions';
+import { stageLog } from '../phone/callDebugLog';
+import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
 
 const RING_DUST = 547;   // Dust (leptons) for RING (offer)
 const ANSW_DUST = 548;   // Dust (leptons) for ANSWER
@@ -359,6 +361,83 @@ function decodeAddressPayloads(addresses) {
   return buffers.length > 0 ? Buffer.concat(buffers) : Buffer.alloc(0);
 }
 
+/** Quiet polls are one summary line every this many polls. Poll interval is 4s. */
+const MONITOR_POLL_LOG_EVERY = 5;
+
+function outputValueToUs(tx, myAddress) {
+  let sum = 0;
+  for (const out of tx?.vout || []) {
+    if (out?.scriptpubkey_address === myAddress) sum += Number(out.value) || 0;
+  }
+  return sum;
+}
+
+function paysUsSignalDust(tx, myAddress) {
+  return (tx?.vout || []).some((out) => (
+    out?.scriptpubkey_address === myAddress
+    && (out.value === RING_DUST || out.value === ANSW_DUST)
+  ));
+}
+
+/**
+ * Age of a watched tx in seconds.
+ * Confirmed: now minus block_time. Unconfirmed: now minus first time we saw it.
+ */
+function watchedTxAgeSec(tx, firstSeenMs) {
+  if (tx?.status?.confirmed && Number.isFinite(Number(tx.status.block_time))) {
+    return Math.round(Date.now() / 1000 - Number(tx.status.block_time));
+  }
+  const seen = firstSeenMs.get(tx?.txid);
+  if (!seen) return 0;
+  return Math.max(0, Math.round((Date.now() - seen) / 1000));
+}
+
+/**
+ * Classify one tx the explorer says touches our address.
+ * Does not decrypt and does not change the payload.
+ * A confirmed tx is delivered only when the testing toggle is on and
+ * block_time is within RECENT_CONFIRMED_SIGNAL_SEC. Older confirmed txs
+ * stay rejected.
+ * Returns { fields, signal }.
+ */
+function classifyWatchedTx(tx, myAddress, firstSeenMs, acceptRecentConfirmed) {
+  const confirmed = !!tx?.status?.confirmed;
+  const blockTime = Number.isFinite(Number(tx?.status?.block_time))
+    ? Number(tx.status.block_time)
+    : null;
+  const ageSec = watchedTxAgeSec(tx, firstSeenMs);
+  const outputValue = outputValueToUs(tx, myAddress);
+  const fields = {
+    txid: tx.txid,
+    confirmed,
+    blockTime,
+    ageSec,
+    outputValue,
+    reason: 'wrong amount',
+  };
+
+  if (!paysUsSignalDust(tx, myAddress)) {
+    return { fields, signal: null };
+  }
+
+  const recentEnough = confirmed
+    && blockTime != null
+    && ageSec <= RECENT_CONFIRMED_SIGNAL_SEC;
+  if (confirmed && !(acceptRecentConfirmed && recentEnough)) {
+    fields.reason = 'confirmed-filtered';
+    return { fields, signal: null };
+  }
+
+  const signal = decodeCallSignal(tx, myAddress, null);
+  if (!signal) {
+    fields.reason = 'decode failed';
+    return { fields, signal: null };
+  }
+  fields.reason = signal.type === 'ANSW' ? 'parsed ANSW' : 'parsed RING';
+  fields.source = confirmed ? 'recently-confirmed' : 'mempool';
+  return { fields, signal };
+}
+
 /**
  * Create a mempool monitor specifically for phone call signals.
  * Watches for RING and ANSW transactions addressed to the user.
@@ -366,23 +445,50 @@ function decodeAddressPayloads(addresses) {
  * @param {string} myAddress - User's Bitcoin address
  * @param {string} network - Network name
  * @param {function} onSignal - Callback: ({ type, secData, from, txid }) => void
+ * @param {{ logActivity?: boolean }} [options] - logActivity writes background
+ *   monitor lines even when no call is on screen. Only the app-open watcher
+ *   sets this, so a second in-call watcher does not double-log every poll.
  * @returns {{ connect, disconnect }}
  */
-export function createCallMonitor(myAddress, network, onSignal) {
+export function createCallMonitor(myAddress, network, onSignal, options = {}) {
   void network;
+  const logActivity = options.logActivity === true;
   const wsUrl = getMempoolWsUrl();
   const seenTxids = new Set();
+  const firstSeenMs = new Map();
   let ws = null;
   let alive = false;
   let pollTimer = null;
   let reconnectTimer = null;
+  let polls = 0;
 
-  const processTx = (tx) => {
-    if (!tx?.txid || seenTxids.has(tx.txid)) return;
+  const considerTx = (tx, via) => {
+    if (!tx?.txid) return 'ignored';
+    if (seenTxids.has(tx.txid)) return 'already-seen';
+    if (!firstSeenMs.has(tx.txid)) firstSeenMs.set(tx.txid, Date.now());
     seenTxids.add(tx.txid);
 
-    const signal = decodeCallSignal(tx, myAddress, null);
-    if (signal) onSignal(signal);
+    const acceptRecentConfirmed = loadSettings().accept_recent_confirmed === true;
+    const { fields, signal } = classifyWatchedTx(
+      tx, myAddress, firstSeenMs, acceptRecentConfirmed,
+    );
+    if (logActivity) stageLog('MONITOR_TX', { ...fields, via });
+    if (signal) {
+      const watcher = logActivity ? 'incoming' : 'answer';
+      const relevant = (watcher === 'incoming' && signal.type === 'RING')
+        || (watcher === 'answer' && signal.type === 'ANSW');
+      if (relevant) {
+        stageLog('MONITOR_ACCEPT', {
+          txid: fields.txid,
+          type: signal.type,
+          ageSec: fields.ageSec,
+          source: fields.source,
+          watcher,
+        });
+      }
+      onSignal(signal);
+    }
+    return 'new';
   };
 
   const connectWs = () => {
@@ -390,16 +496,14 @@ export function createCallMonitor(myAddress, network, onSignal) {
     try {
       ws = new WebSocket(wsUrl);
       ws.onopen = () => {
-        // Track mempool transactions to our address
         ws.send(JSON.stringify({ 'track-address': myAddress }));
       };
       ws.onmessage = (evt) => {
         try {
           const data = JSON.parse(evt.data);
-          // address-transactions event
           if (data['address-transactions']) {
             for (const tx of (data['address-transactions'].mempool || [])) {
-              processTx(tx);
+              considerTx(tx, 'ws');
             }
           }
         } catch { /* ignore parse errors */ }
@@ -413,27 +517,57 @@ export function createCallMonitor(myAddress, network, onSignal) {
 
   const poll = async () => {
     if (!alive) return;
+    const endpoint = addressTxsUrl(myAddress);
+    let http = 0;
+    let txCount = 0;
+    let newTxids = 0;
+    let alreadySeen = 0;
+    let error = null;
     try {
-      const res = await fetch(addressTxsUrl(myAddress), {
-        signal: AbortSignal.timeout(8000),
-      });
+      const res = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
+      http = res.status;
       if (res.ok) {
-        const txs = await res.json();
+        const body = await res.json();
+        if (!Array.isArray(body)) {
+          error = 'response was not a tx list';
+        }
+        const txs = Array.isArray(body) ? body : [];
+        txCount = txs.length;
         for (const tx of txs) {
-          // Public Elektron explorer serves /address/:addr/txs (confirmed and
-          // unconfirmed). Only unconfirmed txs are signaling packets.
-          if (tx?.status?.confirmed) continue;
-          processTx(tx);
+          const kind = considerTx(tx, 'poll');
+          if (kind === 'new') newTxids += 1;
+          else if (kind === 'already-seen') alreadySeen += 1;
         }
       }
-    } catch { /* network error */ }
+    } catch (e) {
+      error = e?.message || 'fetch failed';
+    }
+
+    polls += 1;
+    if (!logActivity) return;
+    const interesting = http !== 200 || newTxids > 0 || !!error;
+    const heartbeat = polls === 1 || polls % MONITOR_POLL_LOG_EVERY === 0;
+    if (!interesting && !heartbeat) return;
+    const line = {
+      endpoint,
+      http,
+      txCount,
+      newTxids,
+      alreadySeen,
+      polls,
+    };
+    if (error) line.error = error;
+    stageLog('MONITOR_POLL', line);
   };
 
   const connect = () => {
     alive = true;
+    if (logActivity) {
+      stageLog('MONITOR_START', { address: myAddress, endpoint: addressTxsUrl(myAddress) });
+    }
     connectWs();
     poll();
-    pollTimer = setInterval(poll, 4000); // Poll every 4s for low latency
+    pollTimer = setInterval(poll, 4000);
   };
 
   const disconnect = () => {
@@ -441,6 +575,7 @@ export function createCallMonitor(myAddress, network, onSignal) {
     clearTimeout(reconnectTimer);
     clearInterval(pollTimer);
     if (ws) { ws.close(); ws = null; }
+    if (logActivity) stageLog('MONITOR_STOP', { address: myAddress });
   };
 
   return { connect, disconnect };

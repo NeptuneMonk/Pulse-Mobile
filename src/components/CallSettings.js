@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { FiPhone, FiPhoneOff, FiMic, FiPlay, FiSquare, FiTrash2, FiSave } from 'react-icons/fi';
 import { toast } from 'sonner';
-import { loadSettings, saveSettings, saveGreeting, loadGreeting, clearGreeting } from '../storage/settings';
+import { loadSettings, saveSettings, saveGreeting, loadGreeting, clearGreeting, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
 import { requestUserMedia, stopMediaStream, permissionMessage } from '../phone/mediaPermissions';
 
 export default function CallSettings() {
@@ -39,6 +39,16 @@ export default function CallSettings() {
     setSettings((prev) => {
       const next = persist({ accept_calls: !prev.accept_calls });
       toast.success(next.accept_calls ? 'Incoming calls enabled' : 'Incoming calls blocked');
+      return next;
+    });
+  }, [persist]);
+
+  const toggleRecentConfirmed = useCallback(() => {
+    setSettings((prev) => {
+      const next = persist({ accept_recent_confirmed: !prev.accept_recent_confirmed });
+      toast.success(next.accept_recent_confirmed
+        ? 'Recent confirmed signals accepted'
+        : 'Confirmed signals ignored');
       return next;
     });
   }, [persist]);
@@ -140,6 +150,28 @@ export default function CallSettings() {
           data-testid="call-toggle-accept">
           <div className={`absolute top-0.5 w-5 h-5 rounded-full transition-all ${
             settings.accept_calls ? 'left-6 bg-green-400' : 'left-0.5 bg-red-500'
+          }`} />
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-amber-900/30 bg-black/20">
+        <div>
+          <p className="text-[10px] font-mono text-amber-300">Accept recently confirmed signals (testing)</p>
+          <p className="text-[8px] font-mono text-green-700/60 mt-1">
+            {settings.accept_recent_confirmed
+              ? `On by default. A confirmed RING or ANSW is accepted when its block time is within ${RECENT_CONFIRMED_SIGNAL_SEC} seconds. Older signals are ignored.`
+              : 'Off. Confirmed RING and ANSW transactions are ignored.'}
+          </p>
+          <p className="text-[8px] font-mono text-amber-500/70 mt-1">
+            Measurement only, not the final design. If a signal shows up only after it confirms, the phone rings about a minute late. A ring older than about 2 minutes is already stale for a live call.
+          </p>
+        </div>
+        <button type="button" onClick={toggleRecentConfirmed}
+          aria-pressed={settings.accept_recent_confirmed}
+          className={`w-12 h-6 shrink-0 rounded-full transition-all relative ${settings.accept_recent_confirmed ? 'bg-amber-800/60' : 'bg-green-950/40'}`}
+          data-testid="call-toggle-recent-confirmed">
+          <div className={`absolute top-0.5 w-5 h-5 rounded-full transition-all ${
+            settings.accept_recent_confirmed ? 'left-6 bg-amber-400' : 'left-0.5 bg-green-700/50'
           }`} />
         </button>
       </div>

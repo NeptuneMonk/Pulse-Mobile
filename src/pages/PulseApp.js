@@ -92,12 +92,29 @@ export default function PulseApp() {
       let callerPKY = null;
       try {
         const decrypted = await decryptCallSignal(signal, me.privateKeyBytes);
-        if (decrypted?.callerAddress) {
-          callerAddr = decrypted.callerAddress;
-          callerPKX = decrypted.callerPKX;
-          callerPKY = decrypted.callerPKY;
+        if (!decrypted) {
+          stageLog('MONITOR_DECRYPT', {
+            txid: signal.txid,
+            type: 'RING',
+            ok: false,
+            reason: 'decrypt failed: empty payload',
+          });
+        } else {
+          stageLog('MONITOR_DECRYPT', { txid: signal.txid, type: 'RING', ok: true });
+          if (decrypted.callerAddress) {
+            callerAddr = decrypted.callerAddress;
+            callerPKX = decrypted.callerPKX;
+            callerPKY = decrypted.callerPKY;
+          }
         }
-      } catch { /* address fallback */ }
+      } catch (e) {
+        stageLog('MONITOR_DECRYPT', {
+          txid: signal.txid,
+          type: 'RING',
+          ok: false,
+          reason: `decrypt failed: ${e.message}`,
+        });
+      }
 
       if (activeCallRef.current) {
         const peer = activeCallRef.current.contact?.address;
@@ -180,7 +197,7 @@ export default function PulseApp() {
 
       setIncoming({ signal, callerInfo });
       callLog('INFO', `Incoming call from ${callerInfo.urn}`);
-    });
+    }, { logActivity: true });
     monitor.connect();
     return () => monitor.disconnect();
   }, [identity, chain.id, findContact, refreshLists]);

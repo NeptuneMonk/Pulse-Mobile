@@ -4,12 +4,21 @@
  * Pulse Mobile keeps them on this device only. Peers do not read them; the
  * recipient's own client applies them when a RING arrives.
  */
+/**
+ * A confirmed RING or ANSW is eligible for the testing toggle when
+ * now - block_time is within this many seconds. Older confirmed signals
+ * are rejected. This is not a timestamp inside the encrypted payload.
+ */
+export const RECENT_CONFIRMED_SIGNAL_SEC = 150;
+
 const SETTINGS_KEY = 'pulse_call_settings';
 const DB_NAME = 'pulse-mobile';
 const DB_VERSION = 1;
 
 export const DEFAULT_SETTINGS = {
   accept_calls: true,
+  /** Testing switch. Default on so the Stage 2 retry measures late confirmed signals. */
+  accept_recent_confirmed: true,
   answering_machine_enabled: false,
   answering_machine_max_seconds: 15,
   status_message: '',

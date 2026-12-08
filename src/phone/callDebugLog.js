@@ -51,16 +51,32 @@ export function clearCallLogs() {
   localStorage.setItem(STORAGE_KEY, '[]');
 }
 
+function formatLogEntry(entry) {
+  const time = entry.ts || '';
+  const dataStr = entry.data ? ` | ${entry.data}` : '';
+  return `[${time}] [${entry.level}] ${entry.msg}${dataStr}`;
+}
+
+function isMonitorEntry(entry) {
+  return typeof entry?.msg === 'string' && entry.msg.startsWith('MONITOR_');
+}
+
 /**
  * Get logs as a plain-text string for copy-paste.
+ * The background monitor section is always present, including when no call
+ * has started, so an export from the idle phone is not blank.
  */
 export function exportCallLogs() {
   const entries = getCallLogs();
-  return entries.map(e => {
-    const time = e.ts || '';
-    const dataStr = e.data ? ` | ${e.data}` : '';
-    return `[${time}] [${e.level}] ${e.msg}${dataStr}`;
-  }).join('\n');
+  const callEvents = entries.filter((entry) => !isMonitorEntry(entry));
+  const monitor = entries.filter(isMonitorEntry);
+  const callBody = callEvents.length
+    ? callEvents.map(formatLogEntry).join('\n')
+    : '(no call events yet)';
+  const monitorBody = monitor.length
+    ? monitor.map(formatLogEntry).join('\n')
+    : '(no monitor lines yet)';
+  return `=== CALL EVENTS ===\n${callBody}\n\n=== BACKGROUND MONITOR ===\n${monitorBody}`;
 }
 
 /** Named Stage 2–4 event. Does not change call behavior. */

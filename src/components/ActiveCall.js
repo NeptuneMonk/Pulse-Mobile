@@ -379,13 +379,27 @@ export default function ActiveCall({
             if (decrypted?.type === 'ANSW') {
               callLog('SDP', `ANSW DECRYPTED — ${decrypted.sdp.length} bytes`);
               stageLog('ANSW_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
+              stageLog('MONITOR_DECRYPT', { txid: signal.txid, type: 'ANSW', ok: true });
               answerAppliedRef.current = true;
               await applyAnswer(pc, decrypted.sdp);
               setCallState('connecting');
               callLog('ICE', 'REMOTE SDP APPLIED — ICE IN PROGRESS');
+            } else {
+              stageLog('MONITOR_DECRYPT', {
+                txid: signal.txid,
+                type: 'ANSW',
+                ok: false,
+                reason: 'decrypt failed: empty payload',
+              });
             }
           } catch (e) {
             callLog('ERROR', `ANSW FAILED: ${e.message}`);
+            stageLog('MONITOR_DECRYPT', {
+              txid: signal.txid,
+              type: 'ANSW',
+              ok: false,
+              reason: `decrypt failed: ${e.message}`,
+            });
             // If apply failed, allow retry with next answer
             answerAppliedRef.current = false;
           }

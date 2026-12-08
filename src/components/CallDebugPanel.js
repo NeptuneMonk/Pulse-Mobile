@@ -42,7 +42,7 @@ export default function CallDebugPanel() {
         </div>
       </div>
       <p className="text-[8px] font-mono text-green-800 mb-2">
-        {getCallLogs().length} entries. STAGE lines are the Stage 2–4 checklist. Paste this log back after a real Elektron test.
+        {getCallLogs().length} entries. Copy and export include call events and the background monitor, even when no call is on screen. Paste both sections after a real Elektron test.
       </p>
       <pre className="max-h-64 overflow-auto text-[9px] font-mono text-green-700 whitespace-pre-wrap">
         {text || 'No call log entries.'}
