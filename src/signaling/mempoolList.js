@@ -1,6 +1,6 @@
 /**
  * Fetch mempool transactions that this monitor has not successfully fetched yet.
- * A txid is not remembered until GET /tx/:id succeeds. A failure leaves it
+ * A txid is not remembered until the raw hex fetch succeeds. A failure leaves it
  * unfetched so the next poll tries again. This module does not claim the
  * handled-signal record; the caller does that only after it has the body.
  */

@@ -22,6 +22,7 @@ import { stageLog } from '../phone/callDebugLog';
 import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
 import { claimHandledTx } from './signalGate';
 import { fetchUnseenMempoolTxs } from './mempoolList';
+import { fetchHexWithRetry, txFromHex } from './txHex';
 
 const RING_DUST = 547;   // Dust (leptons) for RING (offer)
 const ANSW_DUST = 548;   // Dust (leptons) for ANSWER
@@ -311,6 +312,13 @@ export function decodeCallSignal(tx, myAddress, privateKey) {
     txid: tx.txid,
     dustValue,
   };
+}
+
+/** A mempool-list hit is tagged after decode. The address poll uses its own source. */
+export function acceptMempoolListTx(tx, myAddress) {
+  const signal = decodeCallSignal(tx, myAddress, null);
+  if (!signal) return null;
+  return { ...signal, source: 'mempool-list' };
 }
 
 /**
@@ -722,20 +730,22 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
         inflight: mempoolInflight,
         concurrency: MEMPOOL_TX_FETCH_CONCURRENCY,
         cap: MEMPOOL_TX_FETCH_CAP,
-        fetchTx: async (txid) => {
+        fetchTx: (txid) => fetchHexWithRetry(async () => {
           try {
-            const res = await fetch(`${base}/tx/${txid}`, { signal: AbortSignal.timeout(8000) });
+            const res = await fetch(`${base}/tx/${txid}/hex`, { signal: AbortSignal.timeout(8000) });
             if (!res.ok) {
               const detail = await res.text().catch(() => '');
               return { ok: false, status: res.status, error: detail.slice(0, 120) || `HTTP ${res.status}` };
             }
-            const tx = await res.json();
-            if (!tx?.txid) return { ok: false, status: res.status, error: 'response had no txid' };
+            const hex = (await res.text()).trim();
+            if (!hex) return { ok: false, status: res.status, error: 'empty hex' };
+            const tx = txFromHex(hex, txid);
+            if (!tx?.txid) return { ok: false, status: res.status, error: 'hex did not decode' };
             return { ok: true, status: res.status, tx };
           } catch (e) {
             return { ok: false, status: 0, error: e?.message || 'fetch failed' };
           }
-        },
+        }),
       });
       newTxids = batch.newTxids;
       fetched = batch.fetched;
