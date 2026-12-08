@@ -25,6 +25,15 @@ import { callLog, stageLog } from '../phone/callDebugLog';
 import { getIceServers } from '../config/ice';
 import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
+import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
+
+/**
+ * Stage 2 testing only. Elektron block gaps over the last 600 blocks were
+ * mean 68s, median 47s, p90 158s, p99 293s, max 456s. 300s covers p90 and
+ * almost p99. The 150s recent-confirmed window is how long AFTER block_time
+ * we still accept a signal, not the gap between blocks, so it stays 150.
+ */
+const CALLER_NO_ANSWER_MS = 300000;
 import { fullscreenSupported, isFullscreen as fullscreenActive, enterFullscreen, exitFullscreen } from '../phone/fullscreen';
 import {
   startDialingTone, stopDialingTone,
@@ -380,6 +389,10 @@ export default function ActiveCall({
 
       // ── ANSWER MONITORING ───────────────────────────────────────
       callLog('INFO', 'MONITORING FOR ANSWER VIA ELEKTRON MEMPOOL...');
+      stageLog('ANSW_WATCH', {
+        acceptRecentConfirmed: loadSettings().accept_recent_confirmed === true,
+        windowSec: RECENT_CONFIRMED_SIGNAL_SEC,
+      });
       const monitor = createCallMonitor(userAddress, network, async (signal) => {
         const signalAddrs = [signal.from, ...(signal.inputAddresses || [])];
         if (signalAddrs.includes(userAddress)) return;
@@ -448,10 +461,10 @@ export default function ActiveCall({
       const thisPC = pc;
       setTimeout(() => {
         if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
-        callLog('WARN', 'NO ANSWER AFTER 90 SECONDS');
-        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'no-answer' });
+        callLog('WARN', `NO ANSWER AFTER ${CALLER_NO_ANSWER_MS / 1000} SECONDS`);
+        stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'no-answer', limitMs: CALLER_NO_ANSWER_MS });
         hangUp('no-answer');
-      }, 90000);
+      }, CALLER_NO_ANSWER_MS);
 
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'outgoing', error: e.message, elapsedMs: Date.now() - startedAt });
