@@ -438,3 +438,165 @@ Recorded by the lead from the Elektron agent's notes and from the call logs. Thi
 - Agent's source note: `kutlusoy/elektron-net-electrs` uses `bitcoincore-rpc-json` 0.19.0. `getmempoolentry` fails to parse a result that has no `bip125-replaceable` field unless the node runs `-deprecatedrpc=bip125`. Those mempool txs are then omitted from address endpoints.
 - `GET /api/mempool/txids`, `GET /api/mempool/recent`, and the websocket `mempool-txids` stream do not use that address index. The websocket needs HTTP/1.1, so it is the riskier client.
 - Block gaps over the last 600 blocks, as reported with this attempt: mean 68s, median 47s, p90 158s, p99 293s, max 456s, 17% over 120s.
+
+---
+
+# ADDENDUM (2026-12-07): unconfirmed-tx visibility, endpoints, block timing, mobile node
+
+Research only. No repo code was changed. Labels: VERIFIED = read in source or observed live this session. UNVERIFIED = inferred or not testable from the sandbox.
+
+## A1. Why `GET /api/address/:addr/txs` never showed the unconfirmed tx
+
+**Most likely cause (VERIFIED in source, live deployment config UNVERIFIED): the explorer's Electrum server (`elektron-net-electrs`) silently drops every mempool tx because of a field the Elektron node does not emit.**
+
+1. The explorer builds address history from Electrum (`backend/src/api/bitcoin/electrum-api.ts`: `getAddressTransactions` -> `getScriptHashHistory`). Electrs serves mempool history from its own mempool copy.
+2. Electrs fills that copy in `src/mempool.rs:67-100`. For each new txid it calls `daemon.get_mempool_entries` (`src/daemon.rs:269-284`), which sends `getmempoolentry` and parses the reply as `bitcoincore_rpc_json::GetMempoolEntryResult`. On a parse error it logs at **debug** level ("probably due to RBF"), returns `None`, and `mempool.rs` then skips the tx (`missing mempool entry`).
+3. `GetMempoolEntryResult` in `bitcoincore-rpc-json 0.19.0` (the pinned version, `Cargo.toml:28`) has a **required** field `bip125_replaceable: bool`, serde name `bip125-replaceable` (`src/lib.rs:1133-1134` of the crate).
+4. The Elektron node only adds `bip125-replaceable` to `getmempoolentry` when `-deprecatedrpc=bip125` is set (`src/rpc/mempool.cpp:460,565-574`; the option is a hidden debug arg, `init.cpp:657`). Default is off.
+5. So with a default node, every `getmempoolentry` reply fails to deserialize in electrs, and **no unconfirmed tx ever enters electrs's mempool**. Confirmed txs are indexed from blocks and are unaffected. This matches the observation exactly: confirmed history works, mempool history is always empty.
+
+Caveat: I could not read the live server's flags or logs. If its node runs `-deprecatedrpc=bip125`, this explanation is wrong and the cause is something else (not found). A cheap check for the operator: run electrs with `RUST_LOG=debug` and grep for "failed to get mempool entry".
+
+**Corroboration (VERIFIED live):** the explorer backend itself does see mempool txs. Its mempool-space backend reads them straight from the node RPC, not from electrs. `/api/v1/statistics/2h` showed the Lead's tx in the backend mempool from about 02:20:13 to 02:22:16 UTC on 2026-12-08 (8:20-8:22 PM America/Chicago, 2026-12-07), while `/address/:addr/txs` stayed empty. `/api/mempool` showed `count: 0` when polled later because the tx had already been mined (the stats window is about 2 minutes).
+
+**Fixes, cheapest first (self-hosted or upstream):**
+- Start the node with `-deprecatedrpc=bip125`. One flag, no code change. UNVERIFIED that nothing else in electrs breaks.
+- Patch electrs: define a local `GetMempoolEntryResult` without `bip125-replaceable` (it only uses `vsize`, `fees.base`, `depends`). VERIFIED those are the only fields used (`mempool.rs:95-101`).
+- Pulse does not need electrs at all (see A4).
+
+## A2. What works on the public explorer today (for Pulse's receiver)
+
+| Endpoint | Result | Use for RING detection |
+|---|---|---|
+| `GET /api/address/:addr/txs` (and `/txs/mempool`) | Confirmed only, mempool always empty (see A1) | **No** for unconfirmed. Fine as a confirmed fallback |
+| `GET /api/mempool/txids`, `GET /api/mempool/recent` | Reflect the backend's node-RPC mempool, so unconfirmed txs **do** appear for the ~60 s they exist | Possible, but you must fetch each tx and decode it. Costly and racy |
+| `GET /api/tx/:txid`, `/tx/:txid/status` | Works for a known txid, mempool or confirmed | Yes, once the txid is known |
+| WebSocket `wss://mempool.elektron-net.org/api/v1/ws` | Handshake works (HTTP/1.1 only; with HTTP/2, `curl` gets a misleading 404). `want`, `mempool-txids` and `track-address` messages are accepted. **CORRECTED in A6:** `track-address` pushes come from the backend's own node-RPC mempool cache, not electrs (source-verified; not live-verified). The `mempool-transactions` stream was verified live | `mempool-txids` and `mempool-transactions` streams: yes (A6) |
+| Electrum TCP 50001/50002 | UNVERIFIED. The sandbox routes all ports through a proxy, so open-port checks are meaningless | Same electrs mempool bug would apply |
+
+Operational implication: with ~60 s blocks and a ~2 min observed mempool window, polling every 5-10 s on `/mempool/txids` and diffing is the only public-explorer path that sees unconfirmed txs. It costs one request per tx for decoding. Use the WebSocket `mempool-txids` stream if possible instead of polling.
+
+## A3. Block intervals (VERIFIED live, last 600 blocks, heights ~344145-344744, about 11.2 h)
+
+- Mean 68.1 s, median 47 s (target is 60 s, `nPowTargetSpacing`).
+- Percentiles: p10 9 s, p25 20 s, p75 93 s, p90 158 s, p95 198 s, p99 293 s. Max 456 s.
+- 17% of gaps exceed 120 s; 0.8% exceed 300 s. One negative gap (timestamps are not strictly monotone).
+- Consequence for Pulse: a RING can sit unconfirmed for a few minutes (typical 1-3 min), and about 1 in 6 txs waits more than 2 min for the first confirmation. Mempool-based signaling with a 60-90 s call window will frequently see the RING get mined during the window. The receiver must therefore treat "in a block" the same as "in mempool" (poll `/address/:addr/txs` for confirmed and the mempool source for unconfirmed), and not rely on mempool presence alone. This is the same as the existing Pulse recommendation, and the numbers above make it a hard requirement.
+
+## A4. Minimal self-host options for per-address mempool visibility
+
+1. **Node only, no explorer (smallest).** Run `elektrond` (pruned, as mandated) with `-txindex=0`, Balanced/Always-on style args (not `-blocksonly`), and poll `getrawmempool` + `getrawtransaction` for each new txid, then match P2FK outputs/addresses locally. VERIFIED these RPCs exist (`rpc/mempool.cpp:658-707`, `rawtransaction.cpp`). Alternatively use `-zmqpubrawtx` (standard Core option, not tested here) to push every new tx. This needs no address index, which fits Pulse because the RING's destination is a known fake-key address set. A small relay service can expose a WebSocket to the browser (Core RPC has no CORS, see the mobile section).
+2. **Node + patched electrs** (A1 fix) for true per-address subscriptions and history.
+3. **Full mempool-explorer stack** (`elektron-net-mempool` docker-compose). VERIFIED that the local compose file uses `MEMPOOL_BACKEND: "none"`, while the live site evidently uses electrum. With the `none` backend there is no address lookup at all.
+
+Recommended for Pulse: option 1 behind a thin WebSocket relay. It avoids the electrs bug, sees unconfirmed txs as soon as the node does, and is the least infrastructure.
+
+## A5. Would the Elektron mobile node help Pulse see unconfirmed incoming txs? (Nick's question)
+
+**Short answer: not today. It only helps a user for their own wallet, not for a separate Pulse app.** Re-checked 2026-12-07 against GitHub.
+
+- **Newer commits:** `main` is still `4a93435` (m0.2.1, 2026-11-12), and release `v4.0.6-m0.2.1` is the latest. Other branches: `4.0.7` (`6e62f05`, 2026-11-23, doc-only: "reference node v4.0.7") and `DOAPQ` (`c62d3ee`, 2026-12-06, testnet flavor moves to Testnet4 and `tbe` HRP; no change to the manifest, RPC, auth or profiles). Open PRs (#57, #61, #62, #64) are Electrum-import and CI only. VERIFIED. Nothing newer changes the earlier findings.
+- **LAN / server mode:** still **not built**. Plan doc `doc-elektron/guideline-mobile-fullnode-wallet-plan.md` section 3.7 says only the first step ("node only" first-run choice) exists. Bind to the LAN address, `rpcauth` users, `-rpcwhitelist` roles and a "Mining" role are all planned. No `rpcauth`/`rpcwhitelist` code in `app/src/main` on any branch (grep; only a test that asserts these args are **filtered out**). VERIFIED.
+- **Exported Android surface:** only `MainActivity` (launcher plus `VIEW` for `elek:` / `elektest:` URIs). `NodeService` is `exported=false`. No providers, receivers, bound services or AIDL. Same on `4.0.7`. VERIFIED (`AndroidManifest.xml`).
+- **RPC access from another app:** RPC is on `127.0.0.1:8332`, cookie auth with the cookie in the wallet's private dir, empty `-rpcpassword`, and `rpc*` args from users are filtered. A second app can reach the port but cannot authenticate. VERIFIED (source); reachability itself UNVERIFIED.
+- **Full vs Foreground relay modes:** Foreground = `-blocksonly=1 -maxmempool=30` (no tx relay, so **no unconfirmed txs at all**). Balanced (default) = `-maxmempool=50`, AlwaysOn = `-maxmempool=100`; both relay txs and have a mempool. The app forces Foreground when background is disabled or battery/thermal is low. Plan doc line 93 says Foreground "stops mempool-based unconfirmed-incoming display". VERIFIED (`NodeProfile.kt:4-6`).
+- **What it does give:** in Balanced/AlwaysOn the phone's own node sees a RING within seconds of relay and the wallet UI can show unconfirmed incoming txs for the wallet's own addresses. Pulse cannot consume that.
+- **Paths that would make it useful for Pulse:** (a) upstream ships server mode with an `rpcauth` user whitelisting `getrawmempool`, `getrawtransaction`, `sendrawtransaction`; (b) upstream adds an exported, permission-guarded intent or bound service; (c) Pulse bundles its own `elektrond` (about 5-8 GB, UNVERIFIED size). None exists now. A browser/PWA Pulse could not call node RPC anyway (no CORS).
+- **Bottom line:** do not plan around the Elektron mobile node for v1. Use a public or self-hosted source (A2/A4) and treat confirmation as equivalent to mempool visibility.
+
+---
+
+# ADDENDUM 2 (2026-12-07 evening): fetching a full unconfirmed tx
+
+Research only. No repo code changed, nothing broadcast, nothing pushed. Live tests ran 21:17-21:23 America/Chicago (03:17-03:23 UTC on 2026-12-08). Backend source: `kutlusoy/elektron-net-mempool` at `6dc5fc3`.
+
+## A6.1 Short answer
+
+- **`GET /api/tx/:id` and `GET /api/tx/:id/status` are NOT electrs-served, and both FAIL with HTTP 500 for unconfirmed txs.** VERIFIED live on 2 real unconfirmed txs. The body is `{"error":"Failed to get transaction"}` (or `"...transaction status"`). It is a 500, not a 404.
+- **`GET /api/tx/:id/hex` WORKS for unconfirmed txs** (HTTP 200, `text/plain`, raw tx hex). VERIFIED live on the same 2 txs. This is the recommended per-tx fetch.
+- **`GET /api/tx/:id/raw` does not exist** (404 "Cannot GET /api/v1/tx/:id/raw", an nginx/Express route miss). No such route in the backend.
+- **WebSocket `track-mempool`** pushes full decoded txs, including `vout[].value`, `scriptpubkey` and `scriptpubkey_address`, for every new mempool tx. VERIFIED live. It needs no per-tx fetch.
+- **CORS:** `access-control-allow-origin: *` on every HTTP response, including `/hex`. Preflight `OPTIONS` returns 200 with allow-methods/headers. The WebSocket upgrade succeeds with a browser-style `Origin` header (no origin check). So a browser/PWA can use all of the above.
+
+## A6.2 Source: how this fork serves `/api/tx/:id` (cites are in `backend/src/`)
+
+The live site runs the `electrum` backend (`bitcoin-api-factory.ts:9-16` picks `ElectrumApi`). `ElectrumApi` does **not** override `$getRawTransaction` (it only calls it, `electrum-api.ts:108,194,247`), so every tx route below runs the **bitcoind-RPC code in `BitcoinApi`**, not electrs. electrs is only used for address/scripthash history.
+
+| Route | Registration | Handler | Path taken |
+|---|---|---|---|
+| `GET /tx/:txId` | `api/bitcoin/bitcoin.routes.ts:80` | `getTransaction` `:309-324` | `transactionUtils.$getTransactionExtendedRetry(txId, addPrevouts=true, ..., addMempoolData=true)` (`api/transaction-utils.ts:76-110`) -> `BitcoinApi.$getRawTransaction` (`api/bitcoin/bitcoin-api.ts:39-47`) |
+| `GET /tx/:txId/status` | `:84` | `getTransactionStatus` `:428-444` | same call with `addPrevouts=true` |
+| `GET /tx/:txId/hex` | `:83` | `getRawTransaction` `:328-358` | `bitcoinApi.$getRawTransaction(txId, skipConversion=true)` with **no** `addPrevouts`; sends `getrawtransaction` to the node; replies `text/plain` hex |
+| `GET /tx/:txId/outspends` | `:85` | `getTransactionOutspends` | works for mempool txs (live) |
+| `/tx/:txId/raw`, `/v1/transactions` | not registered | - | 404 |
+| `GET /v1/tx/:txId/cached` | `:47` | `getCachedTx` `:1096-1111` | `rbfCache.getTx()` only: RBF-tracked txs. Returns **204** for a normal unconfirmed tx |
+
+Why `/tx/:id` fails while `/hex` works (**strong inference, internal error text not seen**):
+- `BitcoinApi.$getRawTransaction` has a mempool-cache shortcut (`bitcoin-api.ts:41-45`): if the tx is in the backend's mempool cache **and** `addPrevout` is true, it calls `$addPrevouts` (`:405-421`).
+- `$addPrevouts` fetches each parent with `this.$getRawTransaction(vin.txid, false, false)` and **no block hash** (`:412`).
+- Elektron nodes are pruned with no `-txindex`, so `getrawtransaction` of a confirmed parent fails without a block hint. The fork added that hint everywhere else (`$calculateFeeFromInputs`, `:464`, with the comment "Without -txindex, bitcoind needs a block hint"), but **not in `$addPrevouts`**.
+- `/hex` never asks for prevouts, so it only needs the mempool tx itself, which the node returns without an index.
+- Supporting live evidence: once the same tx was mined, `GET /api/tx/:id` returned 200 with full JSON (confirmed path uses the block-hash lookup, `transaction-utils.ts:92-99`). I tested tx `40298a55...183e` (mined in block 344795, about 30 s after first seen): 500 while unconfirmed, then 200 with `vin[].prevout`.
+- The same `addPrevouts=true` call is used in the WebSocket `track-tx` with `watch-mempool` path (`websocket-handler.ts:205,214,223`). Live, `{"track-tx":T,"watch-mempool":true}` on an unconfirmed tx returned **only** `txPosition` and **no** `tx` (the `$getMempoolTransactionExtended` call fails and is swallowed at `:226`).
+
+Fix for the operator (not done): pass a block hint (`$findBlockHashForTx(vin.txid)`) in `$addPrevouts`, or make the mempool-cache path skip prevouts when the caller only needs outputs.
+
+## A6.3 Live capture, real unconfirmed txs (VERIFIED)
+
+Two txs seen via `/api/mempool/txids` polling every 2 s; each endpoint was fetched within about 0.5-1 s of first sight.
+
+| Endpoint | Tx A `40298a55...183e` (3251 vB, first seen 21:20:39 CST) | Tx B `81b94de3...2b32` (about 2153 vB, first seen 21:21:23 CST) |
+|---|---|---|
+| `/api/tx/:id` | **500** `{"error":"Failed to get transaction"}` | **500** same |
+| `/api/tx/:id/status` | **500** `{"error":"Failed to get transaction status"}` | **500** same |
+| `/api/tx/:id/hex` | **200** `0200000001c412933e...` (starts `02000000 01`, 91 outputs) | **200** |
+| `/api/tx/:id/raw` | 404 (no route) | 404 |
+| `/api/tx/:id/outspends` | 200 `[{"spent":false},...]` | 200 |
+| `/api/v1/tx/:id/cached` | **204**, empty body | 204 |
+| `/api/v1/transactions?txId[]=` | 404 (no route) | 404 |
+| `/api/v1/tx/:id/rbf` | 200 `{"replacements":null,"replaces":null}` | 200 |
+| `/api/v1/cpfp/:id` | 200 `{"ancestors":[],"effectiveFeePerVsize":3.0009,"sigops":364,"fee":9756,"adjustedVsize":3251,...}`, no vouts | 200 |
+| `/api/v1/transaction-times?txId[]=` | 200 `[1796700039]` (first-seen epoch) | 200 |
+| `/api/mempool/recent` | 200, array of up to **10** newest, **summary only**: `{"txid","fee":9756,"vsize":3251,"value":598191,"rate":3.0009,"time":1796700039}`. **No vouts, no addresses** | same shape |
+| `/api/mempool/txids` | 200 JSON array of txids, seen within about 1 s of first-seen | 200 |
+| `/api/v1/tx/:id/audit`, `/api/v1/tx/:id/times` | 404 | 404 |
+
+Typical latency from this sandbox: 350-700 ms per call.
+
+## A6.4 WebSocket (`wss://mempool.elektron-net.org/api/v1/ws`, HTTP/1.1 upgrade; VERIFIED live unless noted)
+
+Messages are JSON text frames. After connecting, the server also floods unrelated frames (`loadingIndicators`, about 460 KB each, listing other users' address lookups; it also exposes that anyone subscribing/looking up an address is visible to others). Filter by key.
+
+| Client message | What the server pushes | Full tx body? |
+|---|---|---|
+| `{"track-mempool":true}` | Key `mempool-transactions`: `{"sequence":28933,"added":[<full tx objects>],"removed":[txids],"mined":[...],"replaced":[...]}`. Each `added` tx has `txid, version, locktime, size, weight, fee, vin[] (prevout:null, scriptsig, txid, vout, sequence), vout[] ({"value":548,"scriptpubkey":"76a914...88ac","scriptpubkey_address":"18bJ4M7X2n69CFawtqCn5QCAxjERVR6bMT","scriptpubkey_type":"p2pkh",...})`. Sample frame for Tx B was 37,005 bytes | **YES.** Value in sats, address and scriptpubkey for every output. Frame arrived 21:21:21.753 CST-equivalent, about 1 s after the tx hit the node mempool. Best option |
+| `{"track-mempool-txids":true}` | Key `mempool-txids`: `{"sequence":28933,"added":["81b94de3..."],"removed":[],"mined":[],"replaced":[]}` | No, txids only |
+| `{"track-tx":"<txid>"}` | `txPosition` `{"txid":...,"position":{"block":0,"vsize":2153}}` only | No |
+| `{"track-tx":"<txid>","watch-mempool":true}` | Same, `txPosition` only. The `tx` frame **never arrives** because of the prevout bug (A6.2) | No (fails) |
+| `{"track-scriptpubkeys":[...]}` | Server replied `track-scriptpubkeys-error: "too many scriptpubkeys requested, this connection supports tracking a maximum of 1 scriptpubkeys"` when I sent 91. Max is **1** per connection on this server (`MAX_TRACKED_ADDRESSES`). A single-spk subscription was **not** live-tested (no tx paying it appeared) | Source: `multi-scriptpubkey-transactions` with `mempool:[full txs]` (`websocket-handler.ts:899-921`), built from the node-RPC mempool cache, not electrs. **SOURCE ONLY** |
+| `{"track-address":"<addr>"}` / `{"track-addresses":[...]}` | Source: `address-transactions` / `multi-address-transactions` pushes (`websocket-handler.ts:861-899`). Built from `makeAddressCache(newTransactions)`, i.e. the node-RPC mempool, not electrs. Same 1-address cap (`:326-333`). Not live-tested for the same reason. **SOURCE ONLY** | Source: yes, `getFullTransactions` swallows the prevout failure (`:1491-1500`) and returns the cached tx with vouts |
+| `{"track-mempool-block":0}` | `projected-block-transactions` only, empty when mempool is empty | Not reliably |
+
+Because the address cap is 1 and each subscription tells the operator which address you watch, `track-mempool` plus client-side filtering is the practical option. It is also the only one verified.
+
+## A6.5 CORS (VERIFIED)
+
+- Every `/api/*` HTTP response I tested (`/mempool/txids`, `/tx/:id/hex`, `/tx/:id`, `/mempool/recent`, 404 pages) carries `access-control-allow-origin: *`, `access-control-allow-methods: GET, POST, PUT, DELETE, OPTIONS`, `access-control-allow-headers: Accept,Authorization,Cache-Control,Content-Type,DNT,If-Modified-Since,Keep-Alive,Origin,User-Agent,X-Requested-With`. No `Access-Control-Allow-Credentials`, so do not send cookies.
+- `OPTIONS` preflight with `Origin`, `Access-Control-Request-Method: GET` and `-Headers: content-type` returns **200** with those headers (body `GET,HEAD`).
+- `/tx/:id/hex` is `text/plain; charset=utf-8` with the same CORS headers, so `fetch().then(r => r.text())` works from a browser.
+- WebSocket: handshake with `Origin: https://pulse.example` got `101 Switching Protocols`. Browsers cannot force HTTP/1.1, but `new WebSocket(wss://...)` negotiates it by itself, so this is fine.
+
+## A6.6 Recommended Pulse flow
+
+1. **Preferred (low latency, no per-tx fetch):** open `wss://mempool.elektron-net.org/api/v1/ws` and send `{"track-mempool":true}`. For each frame with key `mempool-transactions`, loop over `added[]`, check `vout[].scriptpubkey_address` against Pulse's signaling address set (or decode the P2FK payload from the 91-output pattern), and ignore `loadingIndicators`. Also read `mined[]` and `removed[]` to detect the tx leaving the mempool. Reconnect on close. Caveat: one frame per mempool refresh carries all new txs (about 37 KB for one 91-output tx), and the backend may emit it only once per refresh, so a missed frame is a missed RING. Run the HTTP poll below at the same time as a safety net.
+2. **Fallback (verified today):** poll `GET /api/mempool/txids` every 2 s, diff against a seen-set, and for each new txid call **`GET /api/tx/:id/hex`**. Decode the hex locally (bitcoinjs-lib, which Pulse already ships) to get outputs. Do **not** call `/api/tx/:id` or `/status` for unconfirmed txs: they return 500. Treat 404 or 500 from `/hex` as "not yet" and retry with backoff for a few seconds, then fall back to `/api/tx/:id` (this works once the tx is mined, usually within 1-2 min; see A3 for block times).
+3. **After confirmation:** `GET /api/tx/:id` and `/status` work (200). `/address/:addr/txs` still depends on the electrs bug in A1.
+4. Never rely on `/api/mempool/recent` (10 txs, no outputs) or `/api/v1/tx/:id/cached` (204 for non-RBF txs).
+5. Log HTTP status and body for each failure. Pulse previously did not log it, which hid the 500s.
+
+## A6.7 What I did not verify
+
+- The exact internal exception text behind the 500 (live server logs not visible). The `$addPrevouts`-without-block-hint explanation fits the source and live behavior but is an inference.
+- `track-address`, `track-addresses` and a single `track-scriptpubkeys` push bodies live (source-read only; no tx paid a watched address).
+- Whether the `mempool-transactions` frame can be skipped under load (not stress-tested).
+- Electrum TCP (50001/50002), which is untestable from this sandbox.
