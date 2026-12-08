@@ -1,4 +1,62 @@
-import { iceSemantics, redactAddress, summarizeCandidate, summarizeIcePairs, summarizeSdp } from './sdpIce';
+import { compressSDP, decompressSDP } from './sdpCompress';
+import { iceSemantics, redactAddress, sdpSections, summarizeCandidate, summarizeIcePairs, summarizeSdp } from './sdpIce';
+
+const CHROME_OFFER = [
+  'v=0',
+  'o=- 4611731404410480151 2 IN IP4 127.0.0.1',
+  's=-',
+  't=0 0',
+  'a=group:BUNDLE 0',
+  'a=msid-semantic: WMS stream',
+  'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+  'c=IN IP4 0.0.0.0',
+  'a=rtcp:9 IN IP4 0.0.0.0',
+  'a=ice-ufrag:AbCd',
+  'a=ice-pwd:abcdefghijklmnopqrstuvwx',
+  'a=ice-options:trickle',
+  'a=fingerprint:sha-256 AA:BB:CC:DD',
+  'a=setup:actpass',
+  'a=mid:0',
+  'a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level',
+  'a=sendrecv',
+  'a=rtcp-mux',
+  'a=rtpmap:111 opus/48000/2',
+  'a=ssrc:1234 cname:chrome',
+  'a=candidate:1001 1 UDP 2122260223 a1b2c3d4-e5f6-7890-abcd-ef1234567890.local 51234 typ host generation 0',
+  'a=candidate:1002 1 UDP 2122252543 192.168.1.20 54321 typ host',
+  'a=candidate:1003 1 UDP 2122262783 2001:db8:85a3::8a2e:370:7334 51235 typ host',
+  'a=candidate:1004 1 UDP 1686052607 203.0.113.10 19302 typ srflx raddr 192.168.1.20 rport 54321',
+  'a=candidate:1005 1 TCP 1518280447 192.168.1.20 9 typ host tcptype active',
+  'a=end-of-candidates',
+].join('\r\n') + '\r\n';
+
+const ANDROID_ANSWER = [
+  'v=0',
+  'o=- 882211 2 IN IP4 127.0.0.1',
+  's=-',
+  't=0 0',
+  'a=group:BUNDLE 0',
+  'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+  'c=IN IP4 0.0.0.0',
+  'a=ice-ufrag:wXyZ',
+  'a=ice-pwd:zyxwvutsrqponmlkjihgfedc',
+  'a=fingerprint:sha-256 11:22:33:44',
+  'a=setup:active',
+  'a=mid:0',
+  'a=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level',
+  'a=sendrecv',
+  'a=rtcp-mux',
+  'a=rtpmap:111 opus/48000/2',
+  'a=candidate:3001 1 UDP 2122260223 android-host.local 40994 typ host generation 0',
+  'a=candidate:3002 1 UDP 2122252543 192.168.1.42 40994 typ host',
+  'a=candidate:3003 1 UDP 2122262783 fe80::1 40995 typ host',
+  'a=candidate:3004 1 TCP 1518214911 192.168.1.42 9 typ host tcptype active',
+  'a=end-of-candidates',
+].join('\r\n') + '\r\n';
+
+function restored(sdp) {
+  return decompressSDP(compressSDP(sdp));
+}
 
 test('candidate summaries keep kind and redact the address', () => {
   expect(summarizeCandidate('a=candidate:1 1 UDP 1 a1b2c3d4-e5f6-7890-abcd-ef1234567890.local 51234 typ host')).toEqual({
@@ -46,6 +104,17 @@ test('ICE pair dump redacts addresses and keeps types', () => {
     requestsSent: 4,
     responsesReceived: 0,
   }]);
+});
+
+test('compression keeps ICE lines inside the same media section and in the same order', () => {
+  for (const sdp of [CHROME_OFFER, ANDROID_ANSWER, CHROME_OFFER.replace(/\r\n/g, '\n')]) {
+    const before = sdpSections(sdp);
+    const after = sdpSections(restored(sdp));
+    expect(after).toEqual(before);
+    expect(before.find((section) => section.name === 'session').candidateCount).toBe(0);
+    expect(before.some((section) => section.candidatesInsideMedia)).toBe(true);
+    expect(iceSemantics(restored(sdp)).candidates).toEqual(iceSemantics(sdp).candidates);
+  }
 });
 
 test('summarizeSdp counts media lines and flags', () => {

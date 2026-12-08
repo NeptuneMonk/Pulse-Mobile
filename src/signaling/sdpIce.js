@@ -106,6 +106,85 @@ export function summarizeSdp(sdp) {
   };
 }
 
+/**
+ * Per-section order of the lines that place ICE inside a media section.
+ * Dropped lines (extmap, ssrc) are not markers, so a faithful compress
+ * leaves this outline unchanged.
+ */
+export function sdpSections(sdp) {
+  const lines = String(sdp || '').split(/\r?\n/).filter((line) => line.length > 0);
+  const sections = [{ name: 'session', order: [] }];
+  for (const line of lines) {
+    if (line.startsWith('m=')) {
+      sections.push({ name: line.split(' ')[0], order: ['m='] });
+      continue;
+    }
+    const section = sections[sections.length - 1];
+    if (line.startsWith('c=')) section.order.push('c=');
+    else if (line.startsWith('a=mid:')) section.order.push('a=mid');
+    else if (line.startsWith('a=ice-ufrag:')) section.order.push('a=ice-ufrag');
+    else if (line.startsWith('a=ice-pwd:')) section.order.push('a=ice-pwd');
+    else if (line.startsWith('a=fingerprint:')) section.order.push('a=fingerprint');
+    else if (line.startsWith('a=setup:')) section.order.push(line);
+    else if (line.startsWith('a=candidate:')) section.order.push(`a=candidate:${line}`);
+    else if (line === 'a=end-of-candidates') section.order.push('a=end-of-candidates');
+  }
+  return sections.map((section) => {
+    const candidateCount = section.order.filter((item) => item.startsWith('a=candidate:')).length;
+    return {
+      name: section.name,
+      order: section.order,
+      candidateCount,
+      endOfCandidates: section.order.includes('a=end-of-candidates'),
+      candidatesInsideMedia: section.name.startsWith('m=') && candidateCount > 0,
+    };
+  });
+}
+
+export function summarizeIceReport(stats) {
+  const typeCounts = {};
+  const localCandidates = [];
+  const remoteCandidates = [];
+  const transports = [];
+  const each = stats && typeof stats.forEach === 'function'
+    ? (fn) => stats.forEach(fn)
+    : null;
+  if (!each) {
+    return { typeCounts, localCandidates, remoteCandidates, transports, pairs: [] };
+  }
+  each((stat) => {
+    const kind = stat?.type || 'unknown';
+    typeCounts[kind] = (typeCounts[kind] || 0) + 1;
+    if (kind === 'local-candidate' || kind === 'remote-candidate') {
+      const address = stat.address || stat.ip || '';
+      const row = {
+        typ: stat.candidateType || null,
+        protocol: stat.protocol || null,
+        kind: addressKind(address),
+        addr: redactAddress(address),
+        port: stat.port ?? null,
+      };
+      if (kind === 'local-candidate') localCandidates.push(row);
+      else remoteCandidates.push(row);
+    } else if (kind === 'transport') {
+      transports.push({
+        dtlsState: stat.dtlsState || null,
+        iceState: stat.iceState || null,
+        selectedCandidatePairId: stat.selectedCandidatePairId || null,
+      });
+    }
+  });
+  return {
+    typeCounts,
+    localCount: localCandidates.length,
+    remoteCount: remoteCandidates.length,
+    localCandidates,
+    remoteCandidates,
+    transports,
+    pairs: summarizeIcePairs(stats),
+  };
+}
+
 export function summarizeIcePairs(stats) {
   const locals = new Map();
   const remotes = new Map();

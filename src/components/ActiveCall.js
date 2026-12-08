@@ -22,7 +22,7 @@ import {
   sdpHasVideo,
 } from '../signaling/webrtcPhone';
 import { callLog, stageLog } from '../phone/callDebugLog';
-import { summarizeIcePairs, summarizeSdp } from '../signaling/sdpIce';
+import { sdpSections, summarizeIceReport, summarizeSdp } from '../signaling/sdpIce';
 import { getIceServers } from '../config/ice';
 import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
@@ -45,6 +45,15 @@ const CALLER_NO_ANSWER_MS = 300000;
 
 function attachIceLog(pc, startedAt) {
   const seen = {};
+  pc.addEventListener('icecandidateerror', (event) => {
+    stageLog('ICE_CANDIDATE_ERROR', {
+      errorCode: event.errorCode ?? null,
+      errorText: event.errorText || '',
+      url: event.url || '',
+      port: event.port ?? null,
+      elapsedMs: Date.now() - startedAt,
+    });
+  });
   pc.addEventListener('icecandidate', (event) => {
     if (!event.candidate) {
       const relay = seen.relay || 0;
@@ -69,10 +78,22 @@ function logSdpIce(role, sdp) {
   stageLog('ICE_SDP', { role, ...summarizeSdp(sdp) });
 }
 
+function logRemoteSections(pc, role) {
+  const sdp = pc?.remoteDescription?.sdp || '';
+  const sections = sdpSections(sdp).map((section) => ({
+    name: section.name,
+    order: section.order.map((item) => (item.startsWith('a=candidate:') ? 'a=candidate' : item)),
+    candidateCount: section.candidateCount,
+    endOfCandidates: section.endOfCandidates,
+    candidatesInsideMedia: section.candidatesInsideMedia,
+  }));
+  stageLog('ICE_REMOTE_SDP', { role, sections });
+}
+
 async function logIcePairs(pc, why) {
   try {
     const stats = await pc.getStats();
-    stageLog('ICE_PAIRS', { why, pairs: summarizeIcePairs(stats) });
+    stageLog('ICE_PAIRS', { why, ...summarizeIceReport(stats) });
   } catch (e) {
     stageLog('ICE_PAIRS', { why, error: e?.message || 'getStats failed' });
   }
@@ -451,6 +472,7 @@ export default function ActiveCall({
               appliedRemote = true;
               await applyAnswer(pc, decrypted.sdp);
               if (hungUpRef.current) return;
+              logRemoteSections(pc, 'remote-answer');
               setCallState('connecting');
               callLog('ICE', 'REMOTE SDP APPLIED — ICE IN PROGRESS');
             } else {
@@ -604,6 +626,7 @@ export default function ActiveCall({
       });
 
       const answerSDP = await createAnswer(pc, offerSDP);
+      logRemoteSections(pc, 'remote-offer');
       callLog('SDP', `ANSWER READY — ${answerSDP.length} bytes`);
       stageLog('ANSW_CREATED', {
         bytes: answerSDP.length,
