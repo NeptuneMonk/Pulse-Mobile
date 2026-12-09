@@ -47,6 +47,7 @@ jobs:
           REACT_APP_TURN_URL: ${{ vars.REACT_APP_TURN_URL }}
           REACT_APP_TURN_USERNAME: ${{ vars.REACT_APP_TURN_USERNAME }}
           REACT_APP_TURN_PASSWORD: ${{ vars.REACT_APP_TURN_PASSWORD }}
+          REACT_APP_TURN_EXTRA: ${{ vars.REACT_APP_TURN_EXTRA }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: build
