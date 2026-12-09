@@ -216,7 +216,8 @@ globalThis.finish = async function finish(answer) {
 `;
 
 function restore(sdp) {
-  return decompressSDP(compressSDP(limitCallCodecs(sdp)));
+  const body = decompressSDP(compressSDP(limitCallCodecs(sdp))).replace(/\s*$/, '');
+  return `${body}\r\na=pulse-call:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\n`;
 }
 
 function sizeReport(raw, kind) {
