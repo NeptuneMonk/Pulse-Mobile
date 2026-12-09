@@ -32,6 +32,7 @@ Module._extensions['.js'] = function compileSrc(module, filename) {
 };
 
 const { compressSDP, decompressSDP, sdpTrimReport } = require('../src/signaling/sdpCompress');
+const { limitCallCodecs, countCodecs } = require('../src/signaling/callCodecs');
 const { estimateCallSats } = require('../src/signaling/signalCost');
 const { sdpSections } = require('../src/signaling/sdpIce');
 
@@ -215,19 +216,23 @@ globalThis.finish = async function finish(answer) {
 `;
 
 function restore(sdp) {
-  const body = decompressSDP(compressSDP(sdp)).replace(/\s*$/, '');
+  const body = decompressSDP(compressSDP(limitCallCodecs(sdp))).replace(/\s*$/, '');
   return `${body}\r\na=pulse-call:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\r\n`;
 }
 
 function sizeReport(raw, kind) {
-  const trim = sdpTrimReport(raw);
+  const beforeLimit = sdpTrimReport(raw);
+  const limited = limitCallCodecs(raw);
+  const afterLimit = sdpTrimReport(limited);
   const sections = sdpSections(restore(raw)).filter((section) => section.name.startsWith('m='));
   return {
     rawBytes: raw.length,
-    ...trim,
+    compressedBeforeCodecLimit: beforeLimit.bytesAfterTrim,
+    compressedAfter: afterLimit.bytesAfterTrim,
+    satsBefore: estimateCallSats('x'.repeat(beforeLimit.bytesAfterTrim), kind).need,
+    satsAfter: estimateCallSats('x'.repeat(afterLimit.bytesAfterTrim), kind).need,
+    codecs: countCodecs(limited),
     mLines: sections.map((section) => ({ name: section.name, candidates: section.candidateCount })),
-    ringOrAnswerSats: estimateCallSats(trim.bytesAfterTrim ? 'x'.repeat(trim.bytesAfterTrim) : '', kind).need,
-    beforeSats: estimateCallSats('x'.repeat(trim.bytesBeforeTrim), kind).need,
   };
 }
 
@@ -313,7 +318,7 @@ function sizeReport(raw, kind) {
       assert.strictEqual(run.result.b.transport.dtls, 'connected', `${label} answerer dtls`);
       assert.ok(run.result.a.inbound.audio.packets > 0, `${label} caller received no audio`);
       assert.ok(run.result.b.inbound.audio.packets > 0, `${label} answerer received no audio`);
-      assert.ok(run.offer.bytesAfterTrim <= run.offer.bytesBeforeTrim);
+      assert.ok(run.offer.compressedAfter <= run.offer.compressedBeforeCodecLimit);
     }
     assert.ok(both.result.a.inbound.video.packets > 0, 'caller received no video');
     assert.ok(both.result.b.inbound.video.packets > 0, 'answerer received no video');
@@ -321,6 +326,47 @@ function sizeReport(raw, kind) {
     assert.ok(both.offer.mLines.length >= 2, 'video offer was not bundled into two m-lines');
     assert.strictEqual(both.offer.mLines[0].candidates > 0, true);
     assert.ok(both.offer.mLines.slice(1).every((section) => section.candidates === 0));
+    const preferences = await evaluate(cdp, `(async () => {
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      const applied = [];
+      for (const transceiver of pc.getTransceivers()) {
+        const kind = transceiver.receiver.track.kind;
+        const caps = RTCRtpSender.getCapabilities(kind).codecs;
+        const chosen = kind === 'audio'
+          ? caps.filter((codec) => codec.mimeType.toLowerCase() === 'audio/opus')
+          : caps.filter((codec) => codec.mimeType.toLowerCase() === 'video/h264'
+            && /profile-level-id=42e01f/i.test(codec.sdpFmtpLine || '')
+            && /packetization-mode=1(?:;|$)/.test(codec.sdpFmtpLine || ''));
+        const rtx = kind === 'video'
+          ? caps.filter((codec) => codec.mimeType.toLowerCase() === 'video/rtx'
+            && (codec.sdpFmtpLine || '').includes('apt=' + chosen[0].preferredPayloadType))
+          : [];
+        const list = kind === 'video' ? [chosen[0], ...rtx] : chosen;
+        try {
+          transceiver.setCodecPreferences(list);
+          applied.push(kind + ':ok');
+        } catch (err) {
+          applied.push(kind + ':' + err.message);
+        }
+      }
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      const sdp = pc.localDescription.sdp;
+      pc.close();
+      stream.getTracks().forEach((track) => track.stop());
+      return {
+        applied,
+        opus: sdp.includes('opus'),
+        vp8: sdp.includes('VP8'),
+        pcmu: sdp.includes('PCMU'),
+        baseline: sdp.includes('42e01f'),
+      };
+    })()`);
+    summary.codecPreferences = preferences;
+    assert.ok(preferences.opus && preferences.baseline, JSON.stringify(preferences));
+    assert.ok(!preferences.vp8 && !preferences.pcmu, JSON.stringify(preferences));
     console.log(JSON.stringify(summary));
     } finally {
       page.close();

@@ -23,6 +23,7 @@ import { claimHandledTx } from './signalGate';
 import { fetchUnseenMempoolTxs } from './mempoolList';
 import { fetchHexWithRetry, txFromHex } from './txHex';
 import { compressSDP, decompressSDP } from './sdpCompress';
+import { limitCallCodecs, preferCallCodecs } from './callCodecs';
 import {
   callStamp, judgeCall, payloadHash, persistedSeenCalls, readCallId, splitCallSalt, timestampFromSalt,
 } from './callAuth';
@@ -74,8 +75,15 @@ export const createAudioConnection = () => createMediaConnection({ video: false 
  * Returns the complete SDP offer with embedded ICE candidates.
  */
 export async function createOffer(pc) {
+  preferCallCodecs(pc);
   const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
+  const limited = limitCallCodecs(offer.sdp);
+  try {
+    await pc.setLocalDescription({ type: 'offer', sdp: limited });
+  } catch (err) {
+    stageLog('CODEC_LIMIT', { ok: false, where: 'offer', error: err?.message || 'rejected' });
+    await pc.setLocalDescription(offer);
+  }
 
   // Wait for ICE gathering to complete (so all candidates are in the SDP)
   await new Promise((resolve) => {
@@ -103,8 +111,15 @@ export async function createAnswer(pc, offerSDP) {
     sdp: offerSDP,
   }));
 
+  preferCallCodecs(pc);
   const answer = await pc.createAnswer();
-  await pc.setLocalDescription(answer);
+  const limited = limitCallCodecs(answer.sdp);
+  try {
+    await pc.setLocalDescription({ type: 'answer', sdp: limited });
+  } catch (err) {
+    stageLog('CODEC_LIMIT', { ok: false, where: 'answer', error: err?.message || 'rejected' });
+    await pc.setLocalDescription(answer);
+  }
 
   // Wait for ICE gathering
   await new Promise((resolve) => {
