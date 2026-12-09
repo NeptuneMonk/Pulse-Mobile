@@ -17,7 +17,11 @@ import { Buffer } from 'buffer';
 import * as bitcoin from 'bitcoinjs-lib';
 import { ECPairFactory } from 'ecpair';
 import { ecc } from '../crypto/ecc';
-import { getRawTx as explorerGetRawTx, broadcast as explorerBroadcast } from './chainExplorer';
+import { getRawTx as explorerGetRawTx, broadcast as explorerBroadcast, getAddressTxs } from './chainExplorer';
+import { excludeSpent, orderUtxos, pendingSpentIds } from './utxoSelect';
+import { loadSpentOutpoints, rememberSpentOutpoints } from './spentOutpoints';
+import { explainBroadcastError } from './broadcastError';
+import { stageLog } from '../phone/callDebugLog';
 import { fetchUtxos } from './utxoFetch';
 import { getBitcoinjsNetwork } from '../config/chain';
 
@@ -111,16 +115,9 @@ export async function broadcastTx(txHex, networkName = 'elektron') {
     const cleanTxid = (txid || '').replace(/"/g, '').trim();
     return { success: true, txid: cleanTxid };
   } catch (err) {
-    const msg = err.message || 'Broadcast failed';
-    if (msg.includes('too-long-mempool-chain') || msg.includes('too many unconfirmed ancestors')) {
-      throw new Error('Too many pending transactions. Wait for a block confirmation (~10 min) before making new transactions.');
-    }
-    if (msg.includes('insufficient fee') || msg.includes('rejecting replacement')) {
-      const retryErr = new Error('fee_too_low');
-      retryErr.retryable = true;
-      throw retryErr;
-    }
-    throw new Error(msg);
+    const explained = explainBroadcastError(err.message || 'Broadcast failed');
+    if (explained instanceof Error) throw explained;
+    throw new Error(explained);
   }
 }
 
@@ -184,15 +181,30 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
     ...changeUtxos.map(u => ({ ...u, source: 'change' })),
     ...royaltyUtxos.map(u => ({ ...u, source: 'royalty' })),
   ];
-  // Filter out previously-spent UTXOs (for sequential batch operations)
-  if (excludeUtxoIds && excludeUtxoIds.size > 0) {
-    allUtxos = allUtxos.filter(u => !excludeUtxoIds.has(`${u.txid}:${u.vout}`));
+  const blocked = new Set(excludeUtxoIds || []);
+  for (const id of loadSpentOutpoints()) blocked.add(id);
+  try {
+    const lists = await Promise.all([senderAddress, changeAddress, royaltiesAddress].map((address) => (
+      getAddressTxs(address, { timeout: 8000 }).catch(() => [])
+    )));
+    const pending = pendingSpentIds(lists.flat());
+    for (const id of pending) blocked.add(id);
+    stageLog('PENDING_SPENDS', { blocked: blocked.size, pending: pending.length });
+  } catch (err) {
+    stageLog('PENDING_SPENDS', { error: err?.message || 'lookup failed' });
   }
+  const beforeSpendFilter = allUtxos.length;
+  allUtxos = excludeSpent(allUtxos, blocked);
   // Add synthetic UTXOs (change outputs from previous sequential transactions)
   if (syntheticUtxos && syntheticUtxos.length > 0) {
     for (const su of syntheticUtxos) {
+      const id = `${su.txid}:${su.vout}`;
+      if (blocked.has(id)) continue;
       allUtxos.push({ txid: su.txid, vout: su.vout, value: su.value, status: { confirmed: false }, source: su.source || 'change', _rawTxHex: su.rawTxHex });
     }
+  }
+  if (!allUtxos.length && beforeSpendFilter > 0) {
+    throw new Error('A previous call still spends these coins and the change is not spendable yet. Wait a moment and try again.');
   }
 
   if (!allUtxos.length) {
@@ -270,15 +282,8 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
     } catch { effectiveFeeRate = 3; }
   }
 
-  // Sort UTXOs: confirmed first (shorter ancestor chain), then largest first.
-  // This ensures we use the most reliable, highest-value UTXOs regardless of
-  // which address they sit in (main, change, or royalty).
-  allUtxos.sort((a, b) => {
-    const aConf = a.status?.confirmed ? 1 : 0;
-    const bConf = b.status?.confirmed ? 1 : 0;
-    if (aConf !== bConf) return bConf - aConf;
-    return b.value - a.value;
-  });
+  // Confirmed coins first, then the largest. Pending spends were already removed.
+  allUtxos = orderUtxos(allUtxos);
 
   // Select minimum UTXOs needed (avoids consolidating long unconfirmed chains)
   const selectedUtxos = [];
@@ -365,6 +370,7 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
     // Don't clear fee rate — user's selected rate should persist across transactions
     // Track which UTXOs were consumed for sequential batch operations
     const spentUtxoIds = new Set(selectedUtxos.map(u => `${u.txid}:${u.vout}`));
+    rememberSpentOutpoints(spentUtxoIds);
     // Build change output info for chaining sequential transactions
     let changeUtxo = null;
     if (change > dustAmount) {

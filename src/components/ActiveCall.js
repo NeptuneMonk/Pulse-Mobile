@@ -46,8 +46,29 @@ import {
  */
 const CALLER_NO_ANSWER_MS = 300000;
 const CONNECTION_TIMEOUT_MS = 90000;
+const ICE_STUCK_MS = 20000;
+const ICE_STUCK_MESSAGE = 'Still trying to connect. No working path between these networks yet. Hang up and try again.';
 
-function attachIceLog(pc, startedAt) {
+function armIceWatch({ pc, startedAt, timers, isHungUp, isCurrent, setIceNote }) {
+  const id = setTimeout(() => {
+    if (isHungUp() || !isCurrent(pc)) return;
+    const ice = pc.iceConnectionState;
+    const connection = pc.connectionState;
+    if (connection === 'connected' || ice === 'connected' || ice === 'completed') return;
+    const trying = ice === 'checking' || ice === 'connecting' || connection === 'connecting' || connection === 'new';
+    if (!trying) return;
+    stageLog('ICE_STUCK', { ice, connection, elapsedMs: Date.now() - startedAt, afterMs: ICE_STUCK_MS });
+    logIcePairs(pc, 'stuck');
+    setIceNote(ICE_STUCK_MESSAGE);
+  }, ICE_STUCK_MS);
+  timers.push(id);
+}
+
+function iceFailureMessage(relay) {
+  return relay ? "Couldn't connect." : "Couldn't connect (no relay available).";
+}
+
+function attachIceLog(pc, startedAt, onRelay) {
   const seen = {};
   pc.addEventListener('icecandidateerror', (event) => {
     stageLog('ICE_CANDIDATE_ERROR', {
@@ -72,6 +93,7 @@ function attachIceLog(pc, startedAt) {
     }
     const typ = event.candidate.type || 'other';
     seen[typ] = (seen[typ] || 0) + 1;
+    if (typ === 'relay' && onRelay) onRelay();
     if (seen[typ] === 1) {
       stageLog('ICE_CANDIDATE_TYPE', { typ, elapsedMs: Date.now() - startedAt });
     }
@@ -202,6 +224,7 @@ export default function ActiveCall({
   const [hasVideo, setHasVideo] = useState(callType === 'video');
   const [permError, setPermError] = useState(null);
   const [mediaNote, setMediaNote] = useState('');
+  const [iceNote, setIceNote] = useState('');
 
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
@@ -214,6 +237,9 @@ export default function ActiveCall({
   const animFrameRef = useRef(null);
   const hungUpRef = useRef(false);
   const wasConnectedRef = useRef(false);
+  const connectingRef = useRef(false);
+  const relaySeenRef = useRef(false);
+  const iceFailedRef = useRef(false);
   const reportedWaitRef = useRef('');
   const startedRef = useRef(false);
   const containerRef = useRef(null);
@@ -242,6 +268,24 @@ export default function ActiveCall({
     return () => stopAllTones();
   }, [callState]);
 
+  const finishIceFailure = (pc, startedAt) => {
+    if (hungUpRef.current || iceFailedRef.current || !connectingRef.current) return;
+    const ice = pc.iceConnectionState;
+    const connection = pc.connectionState;
+    if (ice !== 'failed' && connection !== 'failed') return;
+    iceFailedRef.current = true;
+    const relay = relaySeenRef.current;
+    stageLog('ICE_FAILED', {
+      ice,
+      connection,
+      relay,
+      elapsedMs: startedAt ? Date.now() - startedAt : null,
+    });
+    logIcePairs(pc, 'ice-failed');
+    setIceNote(iceFailureMessage(relay));
+    hangUpRef.current('ice-failed');
+  };
+
   // Connection state — direct WebRTC only. Mesh relay was removed.
   useEffect(() => {
     const check = () => {
@@ -251,6 +295,7 @@ export default function ActiveCall({
       if (state === 'connected') {
         wasConnectedRef.current = true;
         reportedWaitRef.current = '';
+        setIceNote('');
         setCallState(prev => {
           if (prev !== 'connected') {
             callLog('ICE', 'P2P DIRECT LINK ESTABLISHED');
@@ -258,19 +303,21 @@ export default function ActiveCall({
           }
           return 'connected';
         });
+      } else if (state === 'failed' && connectingRef.current) {
+        finishIceFailure(pc);
       } else if (state === 'failed' && wasConnectedRef.current) {
         callLog('ICE', 'DIRECT LINK FAILED');
         hangUpRef.current('ice-failed');
       } else if (state === 'failed' || state === 'disconnected') {
-        // ICE starts while the answer is still being broadcast. A not-yet
-        // connected peer often reports failed within a second of ANSW_BROADCAST.
-        // Stay on the call and let the timeout decide.
+        // Before the answer is applied, a peer can report failed while the
+        // signal is still in the mempool. That wait stays. After connecting
+        // starts, a failed connection ends above.
         if (reportedWaitRef.current !== state) {
           reportedWaitRef.current = state;
           stageLog('ICE_WAITING', {
             connection: state,
             ice: pc.iceConnectionState,
-            reason: 'staying in the call until the timeout',
+            reason: connectingRef.current ? 'connecting' : 'answer not applied yet',
           });
         }
       }
@@ -461,7 +508,7 @@ export default function ActiveCall({
       setupRemoteStream(pc);
       if (localStream.getVideoTracks().length) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
-      attachIceLog(pc, startedAt);
+      attachIceLog(pc, startedAt, () => { relaySeenRef.current = true; });
 
       callLog('SDP', 'CREATING SDP OFFER...');
       const offerSDP = await createOffer(pc);
@@ -564,6 +611,16 @@ export default function ActiveCall({
               await logAddRemoteCandidates(pc, decrypted.sdp);
               await logIcePairs(pc, 'after-add-candidate');
               setCallState('connecting');
+              connectingRef.current = true;
+              armIceWatch({
+                pc,
+                startedAt,
+                timers: callTimersRef.current,
+                isHungUp: () => hungUpRef.current,
+                isCurrent: (current) => pcRef.current === current,
+                setIceNote,
+              });
+              finishIceFailure(pc, startedAt);
               callLog('ICE', 'REMOTE SDP APPLIED — ICE IN PROGRESS');
             } else {
               stageLog('MONITOR_DECRYPT', {
@@ -600,6 +657,7 @@ export default function ActiveCall({
         const s = pc.connectionState;
         callLog('ICE', `CONNECTION: ${s.toUpperCase()}`);
         if (s === 'connected') {
+          setIceNote('');
           setCallState('connected');
           setConnectionRoute('direct');
           callLog('INFO', `DIRECT P2P ${isVideo ? 'VIDEO' : 'AUDIO'} LINK ESTABLISHED`);
@@ -620,7 +678,8 @@ export default function ActiveCall({
           loggedChecking = true;
           logIcePairs(pc, `ice-${ice}`);
         }
-        if (ice === 'failed' || ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
+        if (ice === 'failed') finishIceFailure(pc, startedAt);
+        else if (ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
       };
 
       const thisPC = pc;
@@ -716,13 +775,14 @@ export default function ActiveCall({
       setupRemoteStream(pc);
       if (localStream.getVideoTracks().length) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
-      attachIceLog(pc, startedAt);
+      attachIceLog(pc, startedAt, () => { relaySeenRef.current = true; });
 
       let loggedChecking = false;
       pc.onconnectionstatechange = () => {
         const s = pc.connectionState;
         callLog('ICE', `CONNECTION: ${s.toUpperCase()}`);
         if (s === 'connected') {
+          setIceNote('');
           setCallState('connected');
           setConnectionRoute('direct');
           callLog('INFO', `DIRECT P2P ${incomingVideo ? 'VIDEO' : 'AUDIO'} LINK ESTABLISHED`);
@@ -741,7 +801,8 @@ export default function ActiveCall({
           loggedChecking = true;
           logIcePairs(pc, `ice-${ice}`);
         }
-        if (ice === 'failed' || ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
+        if (ice === 'failed') finishIceFailure(pc, startedAt);
+        else if (ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
       };
 
       const answerSDP = await createAnswer(pc, offerSDP);
@@ -782,6 +843,16 @@ export default function ActiveCall({
           ice: pc.iceConnectionState,
         });
         setCallState('connecting');
+        connectingRef.current = true;
+        armIceWatch({
+          pc,
+          startedAt,
+          timers: callTimersRef.current,
+          isHungUp: () => hungUpRef.current,
+          isCurrent: (current) => pcRef.current === current,
+          setIceNote,
+        });
+        finishIceFailure(pc, startedAt);
       } catch (e) {
         const msg = e.message || '';
           callLog('ERROR', `ANSW BROADCAST FAILED: ${msg}`);
@@ -800,6 +871,16 @@ export default function ActiveCall({
             retry: true,
           });
           setCallState('connecting');
+          connectingRef.current = true;
+          armIceWatch({
+            pc,
+            startedAt,
+            timers: callTimersRef.current,
+            isHungUp: () => hungUpRef.current,
+            isCurrent: (current) => pcRef.current === current,
+            setIceNote,
+          });
+          finishIceFailure(pc, startedAt);
         } else {
           throw e;
         }
@@ -991,8 +1072,13 @@ export default function ActiveCall({
                   {callState === 'waiting' && 'SCANNING FOR RESPONSE...'}
                   {callState === 'answering' && 'LOCKING FREQUENCY...'}
                   {callState === 'connecting' && 'ESTABLISHING DIRECT LINK...'}
-                  {callState === 'ended' && 'SIGNAL LOST'}
+                  {callState === 'ended' && !iceNote && 'SIGNAL LOST'}
                 </p>
+                {iceNote && (
+                  <p className="mt-2 text-[10px] font-mono text-amber-200" data-testid="ice-stuck" role="status">
+                    {iceNote}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -1059,7 +1145,8 @@ export default function ActiveCall({
             {!isActuallyConnected && callState === 'waiting' && 'WAITING FOR ANSWER...'}
             {!isActuallyConnected && callState === 'answering' && 'ANSWERING...'}
             {!isActuallyConnected && callState === 'connecting' && 'ESTABLISHING DIRECT LINK...'}
-            {!isActuallyConnected && callState === 'ended' && 'SIGNAL LOST'}
+            {!isActuallyConnected && callState === 'ended' && !iceNote && 'SIGNAL LOST'}
+            {iceNote && <span className="block text-amber-200 normal-case tracking-normal mt-1" data-testid="ice-stuck" role="status">{iceNote}</span>}
           </p>
 
           {isActuallyConnected && (

@@ -139,7 +139,13 @@ REACT_APP_TURN_USERNAME=
 REACT_APP_TURN_PASSWORD=
 ```
 
-`REACT_APP_TURN_URL` may be a comma-separated list. When it is set, those URLs replace the supturn TURN entries and use `REACT_APP_TURN_USERNAME` and `REACT_APP_TURN_PASSWORD`. Set `REACT_APP_TURN_URL=off` to disable TURN. Google STUN and `stun:supturn.com` stay. These values are baked in by Create React App at build time. Leave them unset for the supturn default.
+`REACT_APP_TURN_URL` may be a comma-separated list. When it is set, those URLs replace the supturn TURN entries and use `REACT_APP_TURN_USERNAME` and `REACT_APP_TURN_PASSWORD`. Set `REACT_APP_TURN_URL=off` to disable that default. Google STUN and `stun:supturn.com` stay.
+
+`REACT_APP_TURN_EXTRA` appends more TURN providers after that list, in the order written. One provider is `urls|username|credential`. Several providers are separated by `;`. Urls for one provider are comma-separated and share its credential. The GitHub Pages workflow reads the repository variable of the same name. Create React App bakes every `REACT_APP_*` value into the bundle, so a fallback password is visible in the built JavaScript the same way the public supturn credential is. Leave the variables unset for the supturn default.
+
+```
+REACT_APP_TURN_EXTRA=turn:relay.example:3478?transport=udp,turn:relay.example:3478?transport=tcp|pulse|secret
+```
 
 ## Signaling key
 

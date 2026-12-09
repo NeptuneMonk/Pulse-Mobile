@@ -24,7 +24,7 @@ async function apiFetch(path, opts = {}) {
   const resp = await fetch(url, { signal: AbortSignal.timeout(timeout), ...fetchOpts });
   if (!resp.ok) {
     const detail = await resp.text().catch(() => '');
-    throw new Error(`Explorer HTTP ${resp.status}${detail ? `: ${detail.slice(0, 180)}` : ''}`);
+    throw new Error(`Explorer HTTP ${resp.status}${detail ? `: ${detail.slice(0, 500)}` : ''}`);
   }
   return resp;
 }
@@ -39,6 +39,12 @@ export async function getUTXOs(address, options = {}) {
     value: u.value,
     confirmed: u.status?.confirmed || false,
   }));
+}
+
+export async function getAddressTxs(address, options = {}) {
+  const timeout = options && typeof options.timeout === 'number' ? options.timeout : 8000;
+  const resp = await apiFetch(`/address/${address}/txs`, { timeout });
+  return resp.json();
 }
 
 export async function getRawTx(txid) {
