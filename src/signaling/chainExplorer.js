@@ -29,8 +29,9 @@ async function apiFetch(path, opts = {}) {
   return resp;
 }
 
-export async function getUTXOs(address) {
-  const resp = await apiFetch(`/address/${address}/utxo`, { timeout: 30000 });
+export async function getUTXOs(address, options = {}) {
+  const timeout = options && typeof options.timeout === 'number' ? options.timeout : 30000;
+  const resp = await apiFetch(`/address/${address}/utxo`, { timeout });
   const data = await resp.json();
   return (data || []).map((u) => ({
     txid: u.txid,

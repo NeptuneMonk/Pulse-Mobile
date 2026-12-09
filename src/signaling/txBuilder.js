@@ -17,7 +17,8 @@ import { Buffer } from 'buffer';
 import * as bitcoin from 'bitcoinjs-lib';
 import { ECPairFactory } from 'ecpair';
 import { ecc } from '../crypto/ecc';
-import { getUTXOs, getRawTx as explorerGetRawTx, broadcast as explorerBroadcast } from './chainExplorer';
+import { getRawTx as explorerGetRawTx, broadcast as explorerBroadcast } from './chainExplorer';
+import { fetchUtxos } from './utxoFetch';
 import { getBitcoinjsNetwork } from '../config/chain';
 
 const ECPair = ECPairFactory(ecc);
@@ -93,23 +94,11 @@ export function getChangeAddress(wif, networkName = 'elektron') {
 }
 
 /**
- * Fetch UTXOs for an address via the Smart Composite Explorer (no backend proxy).
+ * Fetch unspent outputs for an address. 547 and 548 lepton outputs are not
+ * removed here; the explorer list is already unspent, and a confirmed
+ * balance of any size can pay a call. Re-exported from utxoFetch.
  */
-export async function fetchUtxos(address, networkName = 'elektron') {
-  try {
-    const utxos = await getUTXOs(address, networkName);
-    // Map to shape expected by consumers: { txid, vout, value, status: { confirmed } }
-    return utxos.map(u => ({
-      txid: u.txid,
-      vout: u.vout,
-      value: u.value,
-      status: { confirmed: u.confirmed },
-    }));
-  } catch (err) {
-    console.warn(`[UTXO] Explorer fetch error for ${address}:`, err.message);
-    return [];
-  }
-}
+export { fetchUtxos };
 
 /**
  * Broadcast a signed raw transaction hex via the Smart Composite Explorer (no backend proxy).
