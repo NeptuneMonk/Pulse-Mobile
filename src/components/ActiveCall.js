@@ -494,6 +494,7 @@ export default function ActiveCall({
       }
       callLog('TX', 'RING BROADCAST SUCCESS', { txid: ringResult?.txid });
       stageLog('RING_BROADCAST', { ok: true, txid: ringResult?.txid || null, elapsedMs: Date.now() - startedAt });
+      const ringTxid = ringResult?.txid || null;
 
       if (hungUpRef.current) return;
       setCallState('waiting');
@@ -523,7 +524,14 @@ export default function ActiveCall({
           try {
             callLog('RX', 'ANSW DETECTED IN MEMPOOL — DECRYPTING...');
             stageLog('ANSW_OBSERVED', { txid: signal.txid, from: signal.from, elapsedMs: Date.now() - startedAt });
-            const decrypted = await decryptCallSignal(signal, privateKeyBytes);
+            const decrypted = await decryptCallSignal(signal, privateKeyBytes, {
+              dialedAddress: contact.address,
+              expectedCallId: ringTxid,
+            });
+            if (decrypted?.rejected) {
+              answerAppliedRef.current = false;
+              return;
+            }
             if (decrypted?.type === 'ANSW') {
               callLog('SDP', `ANSW DECRYPTED — ${decrypted.sdp.length} bytes`);
               stageLog('ANSW_DECRYPTED', { bytes: decrypted.sdp.length, elapsedMs: Date.now() - startedAt });
@@ -762,7 +770,7 @@ export default function ActiveCall({
       }
       callLog('TX', 'BROADCASTING ANSW VIA ELEKTRON MEMPOOL...');
       try {
-        const answResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, answerSDP, wif, network);
+        const answResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, answerSDP, wif, network, incomingSignal?.txid || null);
         callLog('TX', 'ANSW BROADCAST SUCCESS', { txid: answResult?.txid });
         stageLog('ANSW_BROADCAST', { ok: true, txid: answResult?.txid || null, elapsedMs: Date.now() - startedAt });
         stageLog('ANSWERER_WAITING', {
@@ -779,7 +787,7 @@ export default function ActiveCall({
           callLog('WARN', 'RETRYING IN 3 SECONDS...');
           await new Promise(r => setTimeout(r, 3000));
           if (hungUpRef.current) return;
-          const retryResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, pc.localDescription?.sdp || answerSDP, wif, network);
+          const retryResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, pc.localDescription?.sdp || answerSDP, wif, network, incomingSignal?.txid || null);
           callLog('TX', 'ANSW RETRY SUCCESS', { txid: retryResult?.txid });
           stageLog('ANSW_BROADCAST', { ok: true, txid: retryResult?.txid || null, retry: true, elapsedMs: Date.now() - startedAt });
           stageLog('ANSWERER_WAITING', {

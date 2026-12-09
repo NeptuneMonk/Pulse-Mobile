@@ -119,6 +119,7 @@ export default function PulseApp() {
       let callerPKY = null;
       try {
         const decrypted = await decryptCallSignal(signal, me.privateKeyBytes);
+        if (decrypted?.rejected) return;
         if (!decrypted) {
           stageLog('MONITOR_DECRYPT', {
             txid: signal.txid,

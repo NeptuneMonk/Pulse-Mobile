@@ -13,7 +13,6 @@
 import * as bitcoin from 'bitcoinjs-lib';
 import { Buffer } from 'buffer';
 import { eciesDecrypt, unwrapSEC } from '../crypto/ecies';
-import { buildPrivateMessageTransaction } from './p2fk';
 import { buildAndBroadcast } from './txBuilder';
 import { getIceServers, iceConfigSummary } from '../config/ice';
 import { getMempoolApiBase, getMempoolWsUrl, addressTxsUrl } from '../config/chain';
@@ -24,6 +23,10 @@ import { claimHandledTx } from './signalGate';
 import { fetchUnseenMempoolTxs } from './mempoolList';
 import { fetchHexWithRetry, txFromHex } from './txHex';
 import { compressSDP, decompressSDP } from './sdpCompress';
+import {
+  callStamp, judgeCall, payloadHash, persistedSeenCalls, readCallId, splitCallSalt, timestampFromSalt,
+} from './callAuth';
+import { buildPrivateMessageTransaction, recoverSignedPayload, splitSignedPayload } from './p2fk';
 
 const RING_DUST = 547;   // Dust (leptons) for RING (offer)
 const ANSW_DUST = 548;   // Dust (leptons) for ANSWER
@@ -153,7 +156,9 @@ export async function broadcastRing(recipientAddress, pkx, pky, sdpOffer, wif, c
   // Embed caller identity: address|pkx|pky|sdp
   const message = `RING:${callerAddress}|${callerPKX}|${callerPKY}|${compressed}`;
 
-  const txData = await buildPrivateMessageTransaction(wif, message, recipientAddress, pkx, pky, network);
+  const txData = await buildPrivateMessageTransaction(wif, message, recipientAddress, pkx, pky, network, {
+    salt: callStamp(),
+  });
 
   const result = await buildAndBroadcast(
     wif,
@@ -172,11 +177,14 @@ export async function broadcastRing(recipientAddress, pkx, pky, sdpOffer, wif, c
 /**
  * Build and broadcast an ANSWER transaction.
  */
-export async function broadcastAnswer(callerAddress, pkx, pky, sdpAnswer, wif, network) {
+export async function broadcastAnswer(callerAddress, pkx, pky, sdpAnswer, wif, network, callId) {
   const compressed = compressSDP(sdpAnswer);
-  const message = `ANSW:${compressed}`;
+  const marked = callId ? `${compressed}\na=pulse-call:${callId}` : compressed;
+  const message = `ANSW:${marked}`;
 
-  const txData = await buildPrivateMessageTransaction(wif, message, callerAddress, pkx, pky, network);
+  const txData = await buildPrivateMessageTransaction(wif, message, callerAddress, pkx, pky, network, {
+    salt: callStamp(),
+  });
 
   const result = await buildAndBroadcast(
     wif,
@@ -289,12 +297,14 @@ export function acceptMempoolListTx(tx, myAddress) {
  * RING format: "RING:<address>|<pkx>|<pky>|<compressed_sdp>"
  * ANSW format: "ANSW:<compressed_sdp>"
  */
-export async function decryptCallSignal(signal, privateKey) {
+export async function decryptCallSignal(signal, privateKey, context = {}) {
   const { stripSigPrefix } = await import('./p2fk');
   const encrypted = unwrapSEC(signal.secData);
   const decrypted = await eciesDecrypt(privateKey, encrypted);
 
-  const messageBytes = stripSigPrefix(decrypted);
+  const signed = splitSignedPayload(decrypted);
+  const messageBytes = signed ? signed.messageBytes : stripSigPrefix(decrypted);
+  const signer = signed ? recoverSignedPayload(messageBytes, signed.signature) : null;
   const text = new TextDecoder().decode(messageBytes);
 
   const colonIdx = text.indexOf(':');
@@ -323,9 +333,38 @@ export async function decryptCallSignal(signal, privateKey) {
     // Old format (no identity): just compressed SDP — callerAddress stays null
   }
 
+  const salted = splitCallSalt(text);
+  const timestampMs = timestampFromSalt(salted.salt);
   const sdp = decompressSDP(compressedSDP);
+  const callId = readCallId(sdp);
+  const decision = judgeCall({
+    kind: prefix,
+    signaturePresent: !!signed,
+    signatureValid: !!signer,
+    signerAddress: signer?.address || null,
+    claimedAddress: callerAddress,
+    claimedPkx: callerPKX,
+    claimedPky: callerPKY,
+    signerPkx: signer?.pkx || null,
+    signerPky: signer?.pky || null,
+    timestampMs,
+    callId,
+    expectedCallId: context.expectedCallId || null,
+    dialedAddress: context.dialedAddress || null,
+    payloadHash: payloadHash(messageBytes),
+    now: context.now || Date.now(),
+    seen: context.seen || persistedSeenCalls(),
+  });
+  if (!decision.ok) {
+    const event = prefix === 'ANSW' ? 'ANSW_REJECTED' : 'RING_REJECTED';
+    stageLog(event, { txid: signal?.txid || null, reason: decision.reason });
+    return { type: prefix, rejected: true, reason: decision.reason, sdp, callerAddress, callerPKX, callerPKY };
+  }
+  if (decision.legacy) {
+    stageLog('LEGACY_UNVERIFIED', { txid: signal?.txid || null, type: prefix, reason: decision.reason });
+  }
 
-  return { type: prefix, sdp, callerAddress, callerPKX, callerPKY };
+  return { type: prefix, sdp, callerAddress, callerPKX, callerPKY, callId, legacy: decision.legacy };
 }
 
 /**

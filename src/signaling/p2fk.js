@@ -124,7 +124,7 @@ export function buildSignedPayload(payload, wif, network) {
  * @param {string} networkName - 'btc-testnet' or 'btc-mainnet'
  * @returns {Promise<{addresses, senderAddress, network, taxInsertIndex}>}
  */
-export async function buildPrivateMessageTransaction(wif, message, recipientAddress, pkx, pky, networkName = 'elektron') {
+export async function buildPrivateMessageTransaction(wif, message, recipientAddress, pkx, pky, networkName = 'elektron', options = {}) {
   const { eciesEncrypt, publicKeyFromPKXY } = await import('../crypto/ecies');
 
   const network = getBitcoinjsNetwork();
@@ -135,7 +135,9 @@ export async function buildPrivateMessageTransaction(wif, message, recipientAddr
   const { address: senderAddress } = bitcoin.payments.p2pkh({ pubkey: keyPair.publicKey, network });
 
   // Step 1: Build the salted message (same as regular posts)
-  const salt = -Math.abs(Math.floor(Math.random() * 99999));
+  const salt = options.salt != null
+    ? options.salt
+    : -Math.abs(Math.floor(Math.random() * 99999));
   const saltedMessage = `${message}<<${salt}>>`;
 
   // Step 2: Sign the salted message — SIG goes INSIDE the encrypted envelope
@@ -229,6 +231,60 @@ export function stripSigPrefix(plainBytes) {
   }
 
   return bytes.slice(msgStart);
+}
+
+/**
+ * Split a decrypted P2FK body into the 88-character signature and the
+ * exact bytes that were signed. Returns null when there is no SIG prefix.
+ * stripSigPrefix is unchanged for older callers.
+ */
+export function splitSignedPayload(plainBytes) {
+  const bytes = plainBytes instanceof Uint8Array ? plainBytes : new Uint8Array(plainBytes);
+  if (bytes.length < 6 || bytes[0] !== 0x53 || bytes[1] !== 0x49 || bytes[2] !== 0x47) return null;
+  const sigStart = 7;
+  const sigEnd = sigStart + 88;
+  if (bytes.length <= sigEnd) return null;
+  const signature = Buffer.from(bytes.slice(sigStart, sigEnd)).toString('utf8');
+  return { signature, messageBytes: stripSigPrefix(bytes) };
+}
+
+/**
+ * Recover the signaling identity that signed this payload.
+ * buildSignedPayload signs the uppercase hex of SHA256(payload), using
+ * Bitcoin's signed-message hash. The recovered address is the P2PKH of
+ * that key, which is the identity address, not the change address that
+ * may have paid the fee.
+ */
+export function recoverSignedPayload(messageBytes, signatureB64) {
+  const sigBuf = Buffer.from(String(signatureB64 || ''), 'base64');
+  if (sigBuf.length !== 65) return null;
+  const flag = sigBuf[0];
+  let compressed = false;
+  let recoveryId;
+  if (flag >= 31 && flag <= 34) {
+    compressed = true;
+    recoveryId = flag - 31;
+  } else if (flag >= 27 && flag <= 30) {
+    recoveryId = flag - 27;
+  } else return null;
+  const payloadBuf = Buffer.isBuffer(messageBytes) ? messageBytes : Buffer.from(messageBytes);
+  const hashHex = Buffer.from(bitcoin.crypto.sha256(payloadBuf)).toString('hex').toUpperCase();
+  const msgBytes = Buffer.from(hashHex, 'utf-8');
+  const prefix = Buffer.from('\x18Bitcoin Signed Message:\n', 'binary');
+  const toHash = Buffer.concat([prefix, compactSize(msgBytes.length), msgBytes]);
+  const msgHash = bitcoin.crypto.hash256(toHash);
+  const pub = ecc.recover(msgHash, sigBuf.subarray(1), recoveryId, compressed);
+  if (!pub) return null;
+  const network = getBitcoinjsNetwork();
+  const pubkey = Buffer.from(pub);
+  const address = bitcoin.payments.p2pkh({ pubkey, network }).address || null;
+  if (!address) return null;
+  const uncompressed = Buffer.from(ecc.pointCompress(pubkey, false));
+  return {
+    address,
+    pkx: uncompressed.subarray(1, 33).toString('hex'),
+    pky: uncompressed.subarray(33, 65).toString('hex'),
+  };
 }
 
 // P2FK separator characters: \ / : * ? " < > |
