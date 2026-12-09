@@ -26,6 +26,7 @@ import {
   addressKind, candidateLineReport, parseCandidateFields, redactAddress, redactIceText, sdpSections, summarizeIceReport, summarizeSdp,
 } from '../signaling/sdpIce';
 import { sdpTrimReport } from '../signaling/sdpCompress';
+import { countCodecs } from '../signaling/callCodecs';
 import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
 import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
@@ -470,6 +471,7 @@ export default function ActiveCall({
         candidates: (offerSDP.match(/a=candidate/g) || []).length,
         relay: offerSDP.includes(' typ relay') || offerSDP.includes('relay'),
         ...sdpTrimReport(offerSDP),
+        codecs: countCodecs(offerSDP),
         elapsedMs: Date.now() - startedAt,
       });
       logSdpIce('local-offer', offerSDP);
@@ -745,6 +747,7 @@ export default function ActiveCall({
         candidates: (answerSDP.match(/a=candidate/g) || []).length,
         relay: answerSDP.includes('relay'),
         ...sdpTrimReport(answerSDP),
+        codecs: countCodecs(answerSDP),
         elapsedMs: Date.now() - startedAt,
       });
       logSdpIce('local-answer', answerSDP);
