@@ -9,7 +9,7 @@ import { loadOrCreateIdentity } from '../storage/keys';
 import { loadSettings, loadGreeting } from '../storage/settings';
 import { addVoicemail, listVoicemails, deleteVoicemail } from '../storage/voicemail';
 import { addContact, loadContacts, removeContact, toDialerContact } from '../contacts/contacts';
-import { decodePulseId } from '../contacts/pulseId';
+import { decodePulseId, pulseIdFailure, pulseIdFailureMessage } from '../contacts/pulseId';
 import PulseIdCard from '../components/PulseIdCard';
 import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
@@ -297,7 +297,7 @@ export default function PulseApp() {
   const saveIdText = (text) => {
     const parsed = decodePulseId(text);
     if (!parsed) {
-      toast.error('That text is not a Pulse ID');
+      toast.error(pulseIdFailureMessage(pulseIdFailure(text)));
       return;
     }
     if (parsed.address === identity.address) {
@@ -429,7 +429,7 @@ export default function PulseApp() {
                         <div className="min-w-0">
                           <p className="text-[11px] font-mono text-green-300 truncate">{c.emoji ? `${c.emoji} ` : ''}{c.name}{c.handle ? ` · ${c.handle}` : ''}</p>
                           {c.note ? <p className="text-[9px] font-mono text-green-600 truncate">{c.note}</p> : null}
-                          <p className="text-[9px] font-mono text-green-800 truncate">{c.address}</p>
+                          <p className="text-[9px] font-mono text-green-800 truncate" data-testid="contact-address">{c.address}</p>
                         </div>
                         <button type="button" onClick={() => { removeContact(c.address); refreshLists(); }}
                           className="min-h-[44px] text-[9px] font-mono text-red-700">REMOVE</button>
