@@ -20,7 +20,7 @@ Implemented and not redesigned: caller SDP offer, compress, ECIES, P2FK RING at 
 
 `buildSignedPayload` still puts a Bitcoin-style signature inside the encrypted blob. `decryptCallSignal` calls `stripSigPrefix`, which discards that signature and, if the `SIG` prefix is missing, returns the bytes unchanged (`p2fk.js`). Nothing checks the signer.
 
-Proven on Elektron: a RING broadcasts, sits in the public backend mempool, confirms, and the other phone can show the incoming alert after confirmation. A completed audio or video call is not proven. Cthulhu completed real audio and video calls on Bitcoin testnet.
+Proven on Elektron: a RING broadcasts, the other phone can decrypt it from the mempool, and a completed cross-network audio call went through the supturn relay at 2026-12-08 23:32Z (ANSW at 18.7s, ICE connected 130ms later, 46 seconds of audio). The owner reports video and audio working after PR #18. This integrator did not watch that video call. Cthulhu had already completed audio and video on Bitcoin testnet.
 
 ## Conflicts between reports
 
@@ -222,6 +222,28 @@ Cause: the list poll wrote the handled-txid record before `GET /tx/:id`. A faile
 
 The mempool list now reads `/hex` and decodes it locally. Output addresses come from the P2PKH script (version byte 0). Input addresses are not in the hex. The self-sent check still matches txids this page broadcast. It also hashes the pubkey pushed in a P2PKH scriptSig (signature push, then pubkey push) to the signaling or change address. A scriptSig with no pubkey leaves that input unknown. HTTP 404 and 500 on `/hex` retry with backoff and still log `fetch failed` plus the status. The poll stays at 4 seconds.
 
+### Attempts 4–10 and the night of 2026-12-09
+
+Logs for attempts 4, 8, and 10 were not in the notes for this update. Those rows are not filled in. What follows is only what was reported with the PRs.
+
+| Attempt | What was reported | Result |
+| --- | --- | --- |
+| 4 | No log attached here. | Not recorded. |
+| 5 | ICE failed. PR #15 added redacted candidate and pair logs. | Failed. |
+| 6 | The ANSW decrypted about 18s after the ring. The caller still ended `no-answer` at 300s because that timer was not cleared. | Failed. Timer cleared on answer in PR #16. |
+| 7 | Same home wifi. About 15s after `setRemoteDescription`, the failure-time `ICE_PAIRS` log was empty. | Failed. Chrome 157 deletes `remote-candidate` and `candidate-pair` stats once ICE has failed, so that snapshot does not prove the candidates were never installed. Not re-checked on the phones after the early stats log. |
+| 8 | No log attached here. | Not recorded. |
+| 9 | Nick `66.35.106.x` srflx, Kat `66.35.113.x` srflx, both using `192.168.1.x` privately. ICE went checking, then failed. No relay candidate. | Failed. PR #17 added the supturn relay. |
+| 10 | No separate log attached here. | Not recorded. |
+
+Proven call, owner, 2026-12-08 23:32Z, after PR #17 was live. Nick's phone to Kat's phone, different networks. ANSW at 18.7s. ICE connected 130ms later. 46 seconds of audio. Signaling and the relay are proven for audio. Stages 2, 3, and 4 are treated as proven for that audio path.
+
+After PR #18 the owner reports video and audio working. This update does not add a txid or a duration for that call.
+
+2026-12-09, Kat `1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD`, change `15f2puhBGuSKHhj9Va48ffG6LPEojmSbfu`, royalties `16ky8Z5Rcpto3tH8hZZS1Aoxc4hAZJ5hCf`. RINGs at `03:07:48Z` (audio) and `03:20:05Z` (video) decrypted, the ANSW was built, and the broadcast failed about 100–200ms later with `No UTXOs available` while the phone was switching between wifi and cellular. At `03:25Z` the explorer showed the change address holding a confirmed 442,035-lepton output (block 346004) and the main address funded. The code path was a failed UTXO fetch returned as an empty list (`fetchUtxos` catch). PR #19 retries the fetch and throws `Wallet lookup failed (network)` instead. A retry of this call after that deploy is not in these notes.
+
+A video offer of 7639 bytes, 14 candidates, two m-lines, failed with `Insufficient balance: need ~170988 sats, have 167968`. That size is why the codec cut is a separate pull request. It is not claimed to be one of attempts 4–10.
+
 | Source | Recommendation | Evidence | Decision | Reason | Status | Test required | Affected files | Related commit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Elektron agent, live check | Poll every 2 seconds. | Unconfirmed RINGs have been invisible on the address endpoint for up to about 183 seconds. A faster poll would notice `/mempool/txids` sooner. | Awaiting owner decision | Not implemented. The 4 second poll stays. | Proposed | None until the owner asks for it. | `src/signaling/webrtcPhone.js` | none |
@@ -232,15 +254,16 @@ The mempool list now reads `/hex` and decodes it locally. Output addresses come 
 - `GET /address/:addr/txs` does not list an unconfirmed RING. `GET /api/tx/:id` returns HTTP 500 for those transactions. The mempool list uses `GET /api/tx/:id/hex` instead. The address poll remains the confirmed fallback. `GET /address/:addr/txs/mempool` and `GET /api/v1/ws` on the public host are still not the call path.
 - A signal can confirm inside one 60-second block before that poll. Rate unknown.
 - 547 and 548 sit 1 and 2 leptons above the default dust line.
-- Incoming caller identity and the applied answer are not authenticated (F-01, F-02). Stage 5. Not a reason to delay the Stage 2 test.
+- Incoming caller identity and the applied answer are not authenticated (F-01, F-02). Stage 5 review is `docs/agents/SECURITY_REVIEW.md`. Not fixed.
 - The WIF sits in plaintext `localStorage` on `https://neptunemonk.github.io` if the user uses GitHub Pages.
+- The default relay is `supturn.com` with the published `supgalaxy` credential (PR #17). Cross-network audio used it at 23:32Z. The credential is in the Pages bundle.
 - Call history can say `completed` before the call connects.
 - `txBuilder.js` still says "~10 min" for a chain whose blocks are 60 seconds.
 - README privacy text understates the public call graph.
 
 ## Next Milestone
 
-Stage 2 call on the build that decodes `/api/tx/:id/hex`. Leave the recent-confirmed toggle on. B should get `source` `mempool-list` while the RING is still unconfirmed, then `already handled` when the address poll sees that txid confirmed. A 500 on `/hex` logs `fetch failed` and the status, then retries.
+Stages 2–4 are proven for cross-network audio (2026-12-08 23:32Z, supturn). The owner reports video and audio after PR #18. Next is a phone retry of the 2026-12-09 lookup failure on the PR #19 build, and the codec-size cut if that pull request lands. Stage 5 is the signature check, not another relay.
 
 ## Implementation queue
 
