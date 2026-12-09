@@ -62,8 +62,23 @@ export function encodePulseId({ address, pkx, pky, name, handle, note, emoji, in
   return `${APP_ID_SCHEME}://id?${params.toString()}`;
 }
 
+const ADDRESS_TEXT = /^[1-9A-HJ-NP-Za-km-z]{26,62}$/;
+
+/**
+ * The card encodes pulse://id?a=&x=&y=. A scan may also hand back that same
+ * link with surrounding text, or only the signaling address.
+ */
+export function unwrapPulseIdText(text) {
+  const raw = String(text ?? '').replace(/^\uFEFF/, '').trim();
+  if (!raw) return '';
+  const scheme = `${APP_ID_SCHEME}://`;
+  const at = raw.toLowerCase().indexOf(scheme);
+  if (at >= 0) return raw.slice(at).split(/\s/)[0];
+  return raw;
+}
+
 export function decodePulseId(text) {
-  const raw = (text || '').trim();
+  const raw = unwrapPulseIdText(text);
   if (!raw) return null;
 
   if (raw.startsWith('{')) {
@@ -99,6 +114,37 @@ export function decodePulseId(text) {
     url.searchParams.get('m'),
     url.searchParams.get('av'),
   );
+}
+
+/** null when the text is a complete Pulse ID. Otherwise a short reason code. */
+export function pulseIdFailure(text) {
+  const raw = unwrapPulseIdText(text);
+  if (!raw) return 'empty';
+  if (decodePulseId(raw)) return null;
+  if (ADDRESS_TEXT.test(raw)) return 'address-only';
+  try {
+    const url = new URL(raw);
+    if (url.protocol === `${APP_ID_SCHEME}:`) {
+      if (!url.searchParams.get('x') || !url.searchParams.get('y')) return 'address-only';
+      return 'bad-key';
+    }
+  } catch {
+    /* not a URL */
+  }
+  return 'not-a-pulse-id';
+}
+
+export function pulseIdFailureMessage(reason) {
+  switch (reason) {
+    case 'empty':
+      return 'That QR was empty.';
+    case 'address-only':
+      return 'This QR is only an address. A Pulse ID needs the pulse://id link with the public key.';
+    case 'bad-key':
+      return 'That QR has a Pulse ID link, but the public key is not valid.';
+    default:
+      return 'That QR is not a Pulse ID.';
+  }
 }
 
 function normalize(address, pkx, pky, name, handle, note, emoji) {
