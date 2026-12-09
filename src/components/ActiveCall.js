@@ -25,6 +25,7 @@ import { callLog, stageLog } from '../phone/callDebugLog';
 import {
   addressKind, candidateLineReport, parseCandidateFields, redactAddress, redactIceText, sdpSections, summarizeIceReport, summarizeSdp,
 } from '../signaling/sdpIce';
+import { sdpTrimReport } from '../signaling/sdpCompress';
 import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
 import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
@@ -90,6 +91,33 @@ function logRemoteSections(pc, role) {
     candidatesInsideMedia: section.candidatesInsideMedia,
   }));
   stageLog('ICE_REMOTE_SDP', { role, sections });
+}
+
+async function logSelectedPair(pc) {
+  try {
+    const stats = await pc.getStats();
+    let selectedId = null;
+    const locals = new Map();
+    const remotes = new Map();
+    const pairs = new Map();
+    stats.forEach((stat) => {
+      if (stat.type === 'transport' && stat.selectedCandidatePairId) selectedId = stat.selectedCandidatePairId;
+      else if (stat.type === 'local-candidate') locals.set(stat.id, stat);
+      else if (stat.type === 'remote-candidate') remotes.set(stat.id, stat);
+      else if (stat.type === 'candidate-pair') pairs.set(stat.id, stat);
+    });
+    const pair = selectedId ? pairs.get(selectedId) : null;
+    const local = pair ? locals.get(pair.localCandidateId) : null;
+    const remote = pair ? remotes.get(pair.remoteCandidateId) : null;
+    stageLog('ICE_SELECTED_PAIR', {
+      localType: local?.candidateType || null,
+      remoteType: remote?.candidateType || null,
+      protocol: (local?.protocol || remote?.protocol || '').toLowerCase() || null,
+      state: pair?.state || null,
+    });
+  } catch (e) {
+    stageLog('ICE_SELECTED_PAIR', { error: redactIceText(e?.message || 'getStats failed') });
+  }
 }
 
 async function logIcePairs(pc, why) {
@@ -441,6 +469,7 @@ export default function ActiveCall({
         bytes: offerSDP.length,
         candidates: (offerSDP.match(/a=candidate/g) || []).length,
         relay: offerSDP.includes(' typ relay') || offerSDP.includes('relay'),
+        ...sdpTrimReport(offerSDP),
         elapsedMs: Date.now() - startedAt,
       });
       logSdpIce('local-offer', offerSDP);
@@ -565,6 +594,7 @@ export default function ActiveCall({
           setConnectionRoute('direct');
           callLog('INFO', `DIRECT P2P ${isVideo ? 'VIDEO' : 'AUDIO'} LINK ESTABLISHED`);
           stageLog('WEBRTC_CONNECTED', { connection: s, elapsedMs: Date.now() - startedAt });
+          logSelectedPair(pc);
         } else {
           stageLog('PEER_CONNECTION', { connection: s, elapsedMs: Date.now() - startedAt });
           if (s === 'failed') logIcePairs(pc, 'peer-connection-failed');
@@ -687,6 +717,7 @@ export default function ActiveCall({
           setConnectionRoute('direct');
           callLog('INFO', `DIRECT P2P ${incomingVideo ? 'VIDEO' : 'AUDIO'} LINK ESTABLISHED`);
           stageLog('WEBRTC_CONNECTED', { connection: s, elapsedMs: Date.now() - startedAt });
+          logSelectedPair(pc);
         } else {
           stageLog('PEER_CONNECTION', { connection: s, elapsedMs: Date.now() - startedAt });
           if (s === 'failed') logIcePairs(pc, 'peer-connection-failed');
@@ -713,6 +744,7 @@ export default function ActiveCall({
         bytes: answerSDP.length,
         candidates: (answerSDP.match(/a=candidate/g) || []).length,
         relay: answerSDP.includes('relay'),
+        ...sdpTrimReport(answerSDP),
         elapsedMs: Date.now() - startedAt,
       });
       logSdpIce('local-answer', answerSDP);
