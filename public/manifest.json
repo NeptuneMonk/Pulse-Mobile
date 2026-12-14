@@ -1,7 +1,7 @@
 {
   "name": "Pulse Mobile",
   "short_name": "Pulse",
-  "description": "Encrypted peer-to-peer voice and video. Call setup is signaled through the Elektron mempool.",
+  "description": "A phone for encrypted voice and video calls.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

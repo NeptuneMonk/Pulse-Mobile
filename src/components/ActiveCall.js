@@ -1,13 +1,12 @@
 /**
- * ActiveCall — Inline WebRTC P2P call component (audio + video).
- * Renders inside the Viewscreen area, not as a modal overlay.
- * Supports video calls with local/remote video streams, fullscreen,
- * and camera/mic toggles. Falls back gracefully to audio-only.
+ * ActiveCall — full-screen WebRTC call.
+ * Audio and video, hang-up, mute, and camera controls stay pinned
+ * to the bottom of the phone. Falls back to audio-only.
  */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   FiPhoneOff, FiMic, FiMicOff, FiVideo, FiVideoOff,
-  FiMaximize, FiMinimize, FiWifi, FiAlertTriangle,
+  FiMaximize, FiMinimize, FiAlertTriangle,
 } from 'react-icons/fi';
 import {
   createMediaConnection,
@@ -37,6 +36,7 @@ import {
   playConnectedTone, playHangupTone,
   stopAllTones,
 } from '../phone/callTones';
+import { callStatusCopy } from '../phone/callStatus';
 
 /**
  * Stage 2 testing only. Elektron block gaps over the last 600 blocks were
@@ -214,6 +214,7 @@ export default function ActiveCall({
   incomingSignal,
   callType = 'audio', // 'audio' or 'video'
   answeringMachine = null, // { greetingUrl, maxSeconds, onRecorded } — auto-record after connect
+  preview = null, // development screenshots only: { state, reason, message }
 }) {
   const [callState, setCallState] = useState(isIncoming ? 'answering' : 'initiating');
   const [muted, setMuted] = useState(false);
@@ -225,6 +226,10 @@ export default function ActiveCall({
   const [permError, setPermError] = useState(null);
   const [mediaNote, setMediaNote] = useState('');
   const [iceNote, setIceNote] = useState('');
+  const [endReason, setEndReason] = useState('');
+  const [failMessage, setFailMessage] = useState('');
+  const [leftNote, setLeftNote] = useState(false);
+  const hiddenDuringCallRef = useRef(false);
 
   const pcRef = useRef(null);
   const localStreamRef = useRef(null);
@@ -694,6 +699,7 @@ export default function ActiveCall({
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'outgoing', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `OUTGOING CALL FAILED: ${e.message}`);
+      setFailMessage(e.message || '');
       hangUp('outgoing-failed');
     }
   }, [contact, wif, userAddress, network, privateKeyBytes, callType, setupRemoteStream, attachLocalVideo]);
@@ -897,12 +903,19 @@ export default function ActiveCall({
     } catch (e) {
       stageLog('CALL_FAILED', { direction: 'incoming', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `INCOMING CALL FAILED: ${e.message}`);
+      setFailMessage(e.message || '');
       hangUp('incoming-failed');
     }
   }, [incomingSignal, contact, wif, network, privateKeyBytes, setupRemoteStream, attachLocalVideo]);
 
-  // Start call on mount
+  // Start call on mount. A development preview paints a state and does not start media.
   useEffect(() => {
+    if (process.env.NODE_ENV === 'development' && preview) {
+      setCallState(preview.state || 'waiting');
+      if (preview.reason) setEndReason(preview.reason);
+      if (preview.message) setFailMessage(preview.message);
+      return;
+    }
     if (startedRef.current) return;
     startedRef.current = true;
     if (isIncoming) answerIncomingCall();
@@ -930,9 +943,11 @@ export default function ActiveCall({
     clearInterval(timerRef.current);
     // Exit fullscreen if active
     exitFullscreen();
+    setEndReason(why);
     setCallState('ended');
     if (audioCtxRef.current) audioCtxRef.current.close().catch(() => {});
-    setTimeout(() => onEnd(duration), 1000);
+    const connected = wasConnectedRef.current;
+    setTimeout(() => onEnd({ duration, connected, reason: why }), 1000);
   }, [onEnd, duration]);
 
   hangUpRef.current = hangUp;
@@ -941,7 +956,10 @@ export default function ActiveCall({
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden && callState === 'connected') {
+        hiddenDuringCallRef.current = true;
         callLog('WARN', 'TAB IN BACKGROUND — CALL MAY DROP');
+      } else if (!document.hidden && hiddenDuringCallRef.current) {
+        setLeftNote(true);
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -1002,30 +1020,73 @@ export default function ActiveCall({
   const activeBars = Math.floor((audioLevel / 100) * bars);
   const isActuallyConnected = callState === 'connected' ||
     (pcRef.current?.connectionState === 'connected' && callState !== 'ended');
+  const status = callStatusCopy({
+    callState,
+    connected: isActuallyConnected,
+    reason: endReason,
+    message: failMessage,
+    iceNote: callState === 'ended' ? iceNote : '',
+  });
+  const pulse = callState === 'waiting' || callState === 'answering' || callState === 'connecting';
 
-  // Permission error screen
+  const controls = (
+    <div className="call-controls" data-testid="call-controls">
+      <button type="button" onClick={toggleMute} disabled={!isActuallyConnected}
+        className="call-key" data-testid="call-mute-btn"
+        aria-label={muted ? 'Unmute' : 'Mute'}>
+        {muted ? <FiMicOff size={18} /> : <FiMic size={18} />}
+        <span>{muted ? 'Unmute' : 'Mute'}</span>
+      </button>
+      <button type="button" onClick={toggleCam} disabled={!isActuallyConnected || !hasVideo}
+        className="call-key" data-testid="call-cam-btn"
+        aria-label={camOff ? 'Turn video on' : 'Video'}>
+        {camOff || !hasVideo ? <FiVideoOff size={18} /> : <FiVideo size={18} />}
+        <span>Video</span>
+      </button>
+      <button type="button" onClick={() => hangUp('user')}
+        className="call-key danger" data-testid="call-hangup-btn" aria-label="Hang up">
+        <FiPhoneOff size={20} />
+        <span>Hang up</span>
+      </button>
+      {hasVideo && fullscreenSupported() && (
+        <button type="button" onClick={toggleFullscreen}
+          className="call-key" data-testid="call-fullscreen-btn"
+          aria-label={isFullscreen ? 'Exit full screen' : 'Full screen'}>
+          {isFullscreen ? <FiMinimize size={18} /> : <FiMaximize size={18} />}
+          <span>Full</span>
+        </button>
+      )}
+    </div>
+  );
+
+  const face = resolveImageUrl(contact.image) ? (
+    <img src={resolveImageUrl(contact.image)} alt=""
+      style={{ filter: 'saturate(0.3) brightness(0.8)' }}
+      onError={(e) => { e.target.style.display = 'none'; }} />
+  ) : (
+    <span>{(contact.urn || '?')[0].toUpperCase()}</span>
+  );
+
   if (permError) {
     return (
-      <div className="flex flex-col items-center justify-center py-8 px-4" data-testid="call-perm-error">
-        <div className="w-16 h-16 rounded-full border-2 border-red-600/40 bg-red-950/30 flex items-center justify-center mb-4">
+      <div className="flex flex-col h-full min-h-0" data-testid="call-perm-error">
+        <div className="call-stage">
           <FiAlertTriangle size={28} className="text-red-400" />
+          <p className="call-title failed">
+            {(permError.kind === 'camera' ? 'Camera' : 'Microphone')} blocked
+          </p>
+          <p className="call-detail">
+            {permissionMessage(permError)} No call was placed.
+          </p>
         </div>
-        <p className="text-sm font-mono text-red-400 mb-2 text-center">
-          {(permError.kind === 'camera' ? 'CAMERA' : 'MICROPHONE')} {String(permError.code || 'error').toUpperCase()}
-        </p>
-        <p className="text-[10px] font-mono text-red-300/80 text-center max-w-[280px] mb-4">
-          {permissionMessage(permError)} No call signal was sent.
-        </p>
-        <div className="flex gap-2">
+        <div className="call-controls">
           <button type="button" onClick={() => { setPermError(null); if (isIncoming) answerIncomingCall(); else initiateOutgoingCall(); }}
-            className="min-h-[44px] px-4 py-2 rounded border border-green-600/40 text-green-400 text-[10px] font-mono"
-            data-testid="call-perm-retry">
-            RETRY
+            className="term-btn" data-testid="call-perm-retry">
+            Retry
           </button>
           <button type="button" onClick={() => hangUp('dismissed')}
-            className="min-h-[44px] px-4 py-2 rounded border border-green-900/30 text-green-500 text-[10px] font-mono"
-            data-testid="call-perm-dismiss">
-            DISMISS
+            className="term-btn danger" data-testid="call-perm-dismiss">
+            Dismiss
           </button>
         </div>
       </div>
@@ -1034,202 +1095,78 @@ export default function ActiveCall({
 
   return (
     <div ref={containerRef}
-         className={`relative flex flex-col ${isFullscreen ? 'bg-black w-full h-full' : ''}`}
+         className="relative flex flex-col h-full min-h-0"
          data-testid="active-call-inline">
       <audio ref={remoteAudioRef} autoPlay playsInline />
 
-      {/* Video area — shown when call has video */}
       {hasVideo ? (
-        <div className="relative bg-black flex-1 min-h-[200px]" data-testid="call-video-area">
-          {/* Remote video (full area) */}
+        <div className="relative flex-1 min-h-0 bg-black" data-testid="call-video-area">
           <video ref={remoteVideoRef} autoPlay playsInline
             className="w-full h-full object-contain"
-            style={{ minHeight: isFullscreen ? '100vh' : 200, filter: 'brightness(0.95)' }}
+            style={{ filter: 'brightness(0.95)' }}
             data-testid="call-remote-video" />
-
-          {/* Waiting overlay when not connected */}
           {!isActuallyConnected && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/60">
-              <div className="text-center">
-                <div className={`w-16 h-16 rounded-full overflow-hidden border-2 mx-auto mb-2 ${
-                  callState === 'waiting' || callState === 'answering' ? 'border-green-500 animate-pulse' : 'border-green-900/40'
-                }`}>
-                  {resolveImageUrl(contact.image) ? (
-                    <img src={resolveImageUrl(contact.image)} alt=""
-                         className="w-full h-full object-cover"
-                         style={{ filter: 'saturate(0.3) brightness(0.8)' }}
-                         onError={e => { e.target.style.display = 'none'; }} />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center bg-green-950/50 text-green-600 text-lg font-mono">
-                      {(contact.urn || '?')[0].toUpperCase()}
-                    </div>
-                  )}
-                </div>
-                <p className="text-[10px] font-mono text-green-400 animate-pulse">
-                  {callState === 'permission' && 'WAITING FOR PERMISSION...'}
-                  {callState === 'initiating' && 'PREPARING MEDIA...'}
-                  {callState === 'broadcasting' && 'BROADCASTING SIGNAL...'}
-                  {callState === 'waiting' && 'SCANNING FOR RESPONSE...'}
-                  {callState === 'answering' && 'LOCKING FREQUENCY...'}
-                  {callState === 'connecting' && 'ESTABLISHING DIRECT LINK...'}
-                  {callState === 'ended' && !iceNote && 'SIGNAL LOST'}
-                </p>
-                {iceNote && (
-                  <p className="mt-2 text-[10px] font-mono text-amber-200" data-testid="ice-stuck" role="status">
-                    {iceNote}
-                  </p>
-                )}
+            <div className="absolute inset-0 flex items-center justify-center bg-black/70">
+              <div className="call-stage">
+                <div className={`call-avatar ${pulse ? 'ring-pulse animate-pulse' : ''}`}>{face}</div>
+                <p className="call-name">{contact.urn || contact.name || 'Unknown'}</p>
+                <p className={`call-title ${status.title === 'Failed' ? 'failed' : ''}`} data-testid="call-status">{status.title}</p>
+                {status.detail ? <p className="call-detail">{status.detail}</p> : null}
+                {mediaNote ? <p className="call-detail">{mediaNote}</p> : null}
+                {iceNote && callState !== 'ended' ? (
+                  <p className="call-detail" data-testid="ice-stuck" role="status">{iceNote}</p>
+                ) : null}
               </div>
             </div>
           )}
-
-          {/* Local video preview (picture-in-picture) */}
-          <div className={`absolute top-2 right-2 w-24 h-18 rounded overflow-hidden border border-green-700/40 bg-black ${camOff ? 'opacity-50' : ''}`}
+          <div className={`absolute top-2 right-2 w-24 h-16 overflow-hidden border border-green-700/40 bg-black ${camOff ? 'opacity-50' : ''}`}
                data-testid="call-local-video-pip">
             <video ref={localVideoRef} autoPlay playsInline muted
               className="w-full h-full object-cover"
               style={{ transform: 'scaleX(-1)' }} />
             {camOff && (
               <div className="absolute inset-0 flex items-center justify-center bg-black/70">
-                <FiVideoOff size={14} className="text-red-400" />
+                <FiVideoOff size={14} />
               </div>
             )}
           </div>
-
-          {/* HUD overlay for connected state */}
           {isActuallyConnected && (
-            <div className="absolute top-2 left-2 flex items-center gap-2">
-              <span className="text-[9px] font-mono text-green-400 bg-black/50 px-1.5 py-0.5 rounded"
-                    data-testid="call-duration">
-                {formatTime(duration)}
-              </span>
-              <span className="flex items-center gap-1 text-[8px] font-mono text-green-500/60 bg-black/50 px-1.5 py-0.5 rounded">
-                <FiWifi size={8} /> P2P ENCRYPTED
-              </span>
+            <div className="absolute top-2 left-2">
+              <span className="call-clock text-base" data-testid="call-duration">{formatTime(duration)}</span>
             </div>
           )}
         </div>
       ) : (
-        /* Audio-only view */
-        <div className="flex flex-col items-center py-6 px-4">
-          <div className={`w-20 h-20 rounded-full overflow-hidden border-2 mb-3 ${
-            callState === 'waiting' || callState === 'answering' ? 'border-green-500 animate-pulse' :
-            isActuallyConnected ? 'border-green-400' : 'border-green-900/40'
-          }`}>
-            {resolveImageUrl(contact.image) ? (
-              <img src={resolveImageUrl(contact.image)} alt=""
-                   className="w-full h-full object-cover"
-                   style={{ filter: 'saturate(0.3) brightness(0.8) sepia(0.2)' }}
-                   onError={e => { e.target.style.display = 'none'; }} />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-green-950/50 text-green-600 text-xl font-mono">
-                {(contact.urn || '?')[0].toUpperCase()}
-              </div>
-            )}
-          </div>
-
-          <p className="text-sm font-mono text-green-400 mb-1">
-            {contact.urn || `${contact.address?.slice(0, 12)}...`}
+        <div className="call-stage">
+          <div className={`call-avatar ${pulse ? 'ring-pulse animate-pulse' : ''}`}>{face}</div>
+          <p className="call-name">{contact.urn || contact.name || 'Unknown'}</p>
+          <p className={`call-title ${status.title === 'Failed' ? 'failed' : ''} ${status.title === 'Connected' ? 'connected' : ''}`} data-testid="call-status">
+            {status.title}
           </p>
-
-          <p className={`text-[9px] font-mono tracking-[0.2em] mb-2 ${
-            isActuallyConnected ? 'text-green-400' :
-            callState === 'ended' ? 'text-red-400' :
-            'text-amber-400 animate-pulse'
-          }`}>
-            {isActuallyConnected && (connectionRoute === 'direct' ? 'CONNECTED — DIRECT P2P' : 'CONNECTED')}
-            {!isActuallyConnected && callState === 'permission' && 'WAITING FOR PERMISSION...'}
-            {!isActuallyConnected && callState === 'initiating' && 'PREPARING MEDIA...'}
-            {mediaNote && <span className="block text-amber-200/90 normal-case tracking-normal mt-1">{mediaNote}</span>}
-            {!isActuallyConnected && callState === 'broadcasting' && 'BROADCASTING SIGNAL...'}
-            {!isActuallyConnected && callState === 'waiting' && 'WAITING FOR ANSWER...'}
-            {!isActuallyConnected && callState === 'answering' && 'ANSWERING...'}
-            {!isActuallyConnected && callState === 'connecting' && 'ESTABLISHING DIRECT LINK...'}
-            {!isActuallyConnected && callState === 'ended' && !iceNote && 'SIGNAL LOST'}
-            {iceNote && <span className="block text-amber-200 normal-case tracking-normal mt-1" data-testid="ice-stuck" role="status">{iceNote}</span>}
-          </p>
-
+          {status.detail ? <p className="call-detail">{status.detail}</p> : null}
+          {isActuallyConnected && connectionRoute === 'direct' ? <p className="call-detail">Direct link</p> : null}
+          {mediaNote ? <p className="call-detail">{mediaNote}</p> : null}
+          {iceNote && callState !== 'ended' ? (
+            <p className="call-detail" data-testid="ice-stuck" role="status">{iceNote}</p>
+          ) : null}
+          {leftNote ? <p className="call-detail" role="status">You left this screen. The call may have dropped.</p> : null}
           {isActuallyConnected && (
-            <div className="flex items-center gap-1.5 mb-1 text-green-400/70">
-              <div className="w-1.5 h-1.5 rounded-full bg-green-400" />
-              <span className="text-[8px] font-mono tracking-wider">P2P</span>
-            </div>
+            <p className="call-clock" data-testid="call-duration">{formatTime(duration)}</p>
           )}
-
           {isActuallyConnected && (
-            <p className="text-lg font-mono text-green-300 tabular-nums" data-testid="call-duration">
-              {formatTime(duration)}
-            </p>
-          )}
-
-          {isActuallyConnected && (
-            <div className="flex items-end gap-0.5 h-6 mt-3" data-testid="call-vu-meter">
+            <div className="flex items-end gap-0.5 h-6 mt-1" data-testid="call-vu-meter" aria-hidden="true">
               {Array.from({ length: bars }).map((_, i) => (
-                <div key={i} className="w-2 rounded-sm transition-all duration-75"
+                <div key={i} className="w-2"
                   style={{
                     height: i < activeBars ? `${Math.max(4, (i + 1) / bars * 24)}px` : '4px',
-                    backgroundColor: i < activeBars
-                      ? (i < bars * 0.6 ? '#22c55e' : i < bars * 0.8 ? '#eab308' : '#ef4444')
-                      : '#1a3a1a',
+                    backgroundColor: i < activeBars ? '#9fef6a' : '#1a3a1a',
                   }} />
               ))}
             </div>
           )}
-
-          {isActuallyConnected && (
-            <div className="flex items-center gap-1 mt-2 text-[8px] font-mono text-green-600/60">
-              <FiWifi size={10} /> P2P ENCRYPTED
-            </div>
-          )}
         </div>
       )}
-
-      {/* Control bar */}
-      <div className="flex items-center justify-center gap-4 py-3 px-4 border-t border-green-900/20 bg-black/40"
-           data-testid="call-controls">
-        {/* Mic toggle */}
-        {isActuallyConnected && (
-          <button onClick={toggleMute}
-            className={`w-10 h-10 rounded-full border-2 flex items-center justify-center transition-all ${
-              muted ? 'bg-red-900/40 border-red-600/40' : 'bg-green-900/20 border-green-700/30'
-            }`}
-            data-testid="call-mute-btn"
-            title={muted ? 'Unmute microphone' : 'Mute microphone'}>
-            {muted ? <FiMicOff size={16} className="text-red-400" /> : <FiMic size={16} className="text-green-400" />}
-          </button>
-        )}
-
-        {/* Camera toggle — only when video */}
-        {isActuallyConnected && hasVideo && (
-          <button onClick={toggleCam}
-            className={`w-10 h-10 rounded-full border-2 flex items-center justify-center transition-all ${
-              camOff ? 'bg-red-900/40 border-red-600/40' : 'bg-green-900/20 border-green-700/30'
-            }`}
-            data-testid="call-cam-btn"
-            title={camOff ? 'Turn camera on' : 'Turn camera off'}>
-            {camOff ? <FiVideoOff size={16} className="text-red-400" /> : <FiVideo size={16} className="text-green-400" />}
-          </button>
-        )}
-
-        {/* Hang up */}
-        <button onClick={() => hangUp('user')}
-          className="w-12 h-12 rounded-full bg-red-900/60 border-2 border-red-600/40 flex items-center justify-center hover:bg-red-800/60 transition-all"
-          data-testid="call-hangup-btn">
-          <FiPhoneOff size={20} className="text-red-400" />
-        </button>
-
-        {/* Fullscreen — only when video */}
-        {hasVideo && fullscreenSupported() && (
-          <button onClick={toggleFullscreen}
-            className="w-10 h-10 rounded-full border-2 border-green-700/30 bg-green-900/20 flex items-center justify-center hover:bg-green-900/40 transition-all"
-            data-testid="call-fullscreen-btn"
-            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
-            {isFullscreen
-              ? <FiMinimize size={16} className="text-green-400" />
-              : <FiMaximize size={16} className="text-green-400" />}
-          </button>
-        )}
-      </div>
+      {controls}
     </div>
   );
 }

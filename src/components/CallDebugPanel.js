@@ -41,10 +41,10 @@ export default function CallDebugPanel() {
           </button>
         </div>
       </div>
-      <p className="text-[8px] font-mono text-green-800 mb-2">
-        {getCallLogs().length} entries. Copy and export include call events and the background monitor, even when no call is on screen. Paste both sections after a real Elektron test.
+      <p className="text-xs font-mono text-green-200/80 mb-2">
+        {getCallLogs().length} entries. Copy and export include call events and the background monitor, even when no call is on screen. Paste this after a real call test.
       </p>
-      <pre className="max-h-64 overflow-auto text-[9px] font-mono text-green-700 whitespace-pre-wrap">
+      <pre className="max-h-64 overflow-auto text-xs font-mono text-green-200/90 whitespace-pre-wrap break-all">
         {text || 'No call log entries.'}
       </pre>
     </div>

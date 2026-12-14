@@ -12,8 +12,8 @@
 
 export const APP_NAME = 'Pulse Mobile';
 export const APP_SHORT_NAME = 'Pulse';
-export const APP_TAGLINE = 'Elektron-Mempool Signaled Voice & Video';
-export const APP_DESCRIPTION = 'Encrypted peer-to-peer voice and video. Call setup is signaled through the Elektron mempool.';
+export const APP_TAGLINE = 'Voice and video';
+export const APP_DESCRIPTION = 'A phone for encrypted voice and video calls.';
 export const APP_ID_SCHEME = 'pulse';
 export const APP_THEME_COLOR = '#070b07';
 export const APP_BACKGROUND = '#070b07';

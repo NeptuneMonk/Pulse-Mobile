@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { FiClock, FiGrid, FiUser, FiUsers } from 'react-icons/fi';
 import PhoneDialer from '../components/PhoneDialer';
 import ActiveCall from '../components/ActiveCall';
 import IncomingCallAlert from '../components/IncomingCallAlert';
 import CallSettings from '../components/CallSettings';
 import SignalingKeyStatus from '../components/SignalingKeyStatus';
+import SignalMeter from '../components/SignalMeter';
 import { loadOrCreateIdentity } from '../storage/keys';
 import { loadSettings, loadGreeting } from '../storage/settings';
 import { addVoicemail, listVoicemails, deleteVoicemail } from '../storage/voicemail';
@@ -14,21 +16,44 @@ import PulseIdCard from '../components/PulseIdCard';
 import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
 import { isCallBusy } from '../signaling/signalGate';
-import { addCallRecord, updateCallDuration, getCallHistory } from '../phone/callHistory';
+import { addCallRecord, updateCallOutcome, getCallHistory } from '../phone/callHistory';
 import { callLog, stageLog } from '../phone/callDebugLog';
 import { unlockCallAudio } from '../phone/callTones';
 import CallDebugPanel from '../components/CallDebugPanel';
 import { getChainParams } from '../config/chain';
-import { APP_NAME, APP_TAGLINE, APP_DESCRIPTION } from '../config/brand';
+import { APP_NAME } from '../config/brand';
 
-const TABS = ['call', 'history', 'voicemail', 'settings'];
+const TABS = [
+  { id: 'contacts', label: 'Contacts', icon: FiUsers },
+  { id: 'recents', label: 'Recents', icon: FiClock },
+  { id: 'dial', label: 'Dial', icon: FiGrid },
+  { id: 'me', label: 'Me', icon: FiUser },
+];
+
+function historyWord(status) {
+  if (status === 'completed') return 'ended';
+  if (status === 'no_answer') return 'no answer';
+  if (status === 'ringing') return 'ringing';
+  return status || 'unknown';
+}
+
+function devPreviewScreen() {
+  if (process.env.NODE_ENV !== 'development' || typeof window === 'undefined') return null;
+  return new URLSearchParams(window.location.search).get('preview');
+}
 
 export default function PulseApp() {
   const chain = getChainParams();
   const [identity, setIdentity] = useState(null);
   const [contacts, setContacts] = useState([]);
-  const [tab, setTab] = useState('call');
-  const [dialerOpen, setDialerOpen] = useState(false);
+  const [tab, setTab] = useState('contacts');
+  const [panel, setPanel] = useState('main');
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [recentsView, setRecentsView] = useState('calls');
+  const [adding, setAdding] = useState(false);
+  const [removeAddr, setRemoveAddr] = useState('');
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  const [previewCall, setPreviewCall] = useState(null);
   const [activeCall, setActiveCall] = useState(null);
   const [incoming, setIncoming] = useState(null);
   const [history, setHistory] = useState([]);
@@ -66,6 +91,37 @@ export default function PulseApp() {
   useEffect(() => { incomingRef.current = incoming; }, [incoming]);
   useEffect(() => { contactsRef.current = contacts; }, [contacts]);
   useEffect(() => { identityRef.current = identity; }, [identity]);
+
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
+
+  useEffect(() => {
+    const screen = devPreviewScreen();
+    if (screen === 'incoming') {
+      setIncoming({
+        signal: { txid: 'preview' },
+        callerInfo: { address: 'preview', urn: 'Ada', name: 'Ada', image: null, hasKeys: false },
+      });
+    }
+    if (screen === 'calling' || screen === 'failed') {
+      setPreviewCall(screen);
+      setActiveCall({
+        contact: { address: 'preview', urn: 'Ada', name: 'Ada', image: null, pkx: 'aa', pky: 'bb', hasKeys: true },
+        isIncoming: false,
+        incomingSignal: null,
+        callType: 'audio',
+        answeringMachine: null,
+      });
+    }
+  }, []);
 
   const refreshLists = useCallback(() => {
     setContacts(loadContacts());
@@ -183,7 +239,7 @@ export default function PulseApp() {
           type: 'incoming',
           contactUrn: callerInfo.urn,
           contactAddress: callerInfo.address,
-          status: 'completed',
+          status: 'ringing',
           network: chain.id,
         });
         callRecordRef.current = record;
@@ -226,11 +282,10 @@ export default function PulseApp() {
       contactUrn: contact.urn || contact.name,
       contactAddress: contact.address,
       contactImage: contact.image || contact.avatar,
-      status: 'completed',
+      status: 'ringing',
       network: chain.id,
     });
     callRecordRef.current = record;
-    setDialerOpen(false);
     setActiveCall({
       contact,
       isIncoming: false,
@@ -240,9 +295,18 @@ export default function PulseApp() {
     });
   };
 
-  const endCall = (duration) => {
-    if (callRecordRef.current) updateCallDuration(callRecordRef.current.id, duration || 0);
+  const endCall = (result) => {
+    const duration = typeof result === 'number' ? result : (result?.duration || 0);
+    const connected = !!(result && typeof result === 'object' && result.connected);
+    const reason = result && typeof result === 'object' ? result.reason : '';
+    if (callRecordRef.current) {
+      let status = 'failed';
+      if (connected && reason !== 'ice-failed') status = 'completed';
+      else if (reason === 'no-answer') status = 'no_answer';
+      updateCallOutcome(callRecordRef.current.id, { duration, status });
+    }
     callRecordRef.current = null;
+    setPreviewCall(null);
     setActiveCall(null);
     refreshLists();
   };
@@ -255,7 +319,7 @@ export default function PulseApp() {
       contactUrn: callerInfo.urn,
       contactAddress: callerInfo.address,
       contactImage: callerInfo.image,
-      status: 'completed',
+      status: 'ringing',
       network: chain.id,
     });
     callRecordRef.current = record;
@@ -332,183 +396,274 @@ export default function PulseApp() {
   };
 
   if (!identity) {
-    return <div className="p-8 text-amber-200 font-mono text-sm">Preparing signaling key…</div>;
+    return (
+      <div className="phone-stage">
+        <div className="phone-app">
+          <p className="phone-boot">Preparing this phone<span className="crt-cursor" aria-hidden="true">_</span></p>
+        </div>
+      </div>
+    );
   }
 
+  const previewSpec = process.env.NODE_ENV !== 'development' ? null
+    : previewCall === 'failed'
+      ? { state: 'ended', reason: 'outgoing-failed', message: 'Insufficient balance: need ~1 sats, have 0 sats.' }
+      : previewCall === 'calling'
+        ? { state: 'waiting' }
+        : null;
+
+  const section = panel === 'settings'
+    ? 'SETTINGS'
+    : (TABS.find((item) => item.id === tab)?.label || 'Contacts').toUpperCase();
+
+  const callBack = (row) => {
+    const known = contacts.find((c) => c.address === row.contactAddress);
+    if (!known) {
+      toast.error('Save this person as a contact before calling back');
+      return;
+    }
+    startOutgoing(toDialerContact(known), 'audio');
+  };
+
+  const showAdd = adding;
+
   return (
-    <div className="min-h-screen bg-[#070b07] text-green-100">
-      <header className="border-b border-green-900/40 px-4 py-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-[10px] font-mono tracking-[0.35em] text-amber-400/80">{APP_NAME.toUpperCase()}</p>
-          <h1 className="text-lg font-mono text-green-300">{APP_TAGLINE}</h1>
-        </div>
-        <p className="text-[10px] font-mono text-green-700 max-w-sm text-right">
-          {APP_DESCRIPTION} Signals ride the Elektron mempool. Once the call connects, media is peer to peer.
-        </p>
-      </header>
+    <div className="phone-stage">
+      <div className="phone-app" data-testid="phone-app">
+        <div className="crt-scan" aria-hidden="true" />
+        {!online && <p className="phone-banner" role="status">You are offline.</p>}
 
-      <main className="max-w-5xl mx-auto p-4 grid gap-4 lg:grid-cols-[280px_1fr]">
-        <SignalingKeyStatus identity={identity} onImported={(next) => { setIdentity(next); refreshLists(); }} />
-
-        <section className="min-h-[480px] rounded-lg border border-green-900/40 bg-black/30">
-          <nav className="flex border-b border-green-900/40">
-            {TABS.map((id) => (
-              <button key={id} type="button" onClick={() => setTab(id)}
-                className={`flex-1 py-2 text-[10px] font-mono tracking-widest uppercase ${
-                  tab === id ? 'text-green-300 bg-green-950/40' : 'text-green-800'
-                }`}>
-                {id}
+        {activeCall ? (
+          <div className="phone-call">
+            <ActiveCall
+              contact={activeCall.contact}
+              wif={identity.wif}
+              userAddress={identity.address}
+              userPKX={identity.pkx}
+              userPKY={identity.pky}
+              network={chain.id}
+              privateKeyBytes={identity.privateKeyBytes}
+              isIncoming={activeCall.isIncoming}
+              incomingSignal={activeCall.incomingSignal}
+              callType={activeCall.callType}
+              answeringMachine={activeCall.answeringMachine}
+              onEnd={endCall}
+              preview={previewSpec}
+            />
+          </div>
+        ) : incoming ? (
+          <IncomingCallAlert
+            caller={incoming.callerInfo}
+            signal={incoming.signal}
+            onAccept={acceptIncoming}
+            onDecline={() => declineIncoming('declined')}
+            onMissed={() => declineIncoming('missed')}
+          />
+        ) : panel === 'settings' ? (
+          <>
+            <header className="phone-header">
+              <div>
+                <p className="phone-brand">PULSE<span className="crt-cursor" aria-hidden="true">_</span></p>
+                <h1 className="phone-section">{section}</h1>
+              </div>
+            </header>
+            <main className="phone-screen">
+              <button type="button" className="back-link" onClick={() => { setPanel('main'); setShowAdvanced(false); }}>
+                [ BACK ]
               </button>
-            ))}
-          </nav>
-
-          {tab === 'call' && (
-            <div className="p-4">
-              {activeCall ? (
-                <>
-                <ActiveCall
-                  contact={activeCall.contact}
-                  wif={identity.wif}
-                  userAddress={identity.address}
-                  userPKX={identity.pkx}
-                  userPKY={identity.pky}
-                  network={chain.id}
-                  privateKeyBytes={identity.privateKeyBytes}
-                  isIncoming={activeCall.isIncoming}
-                  incomingSignal={activeCall.incomingSignal}
-                  callType={activeCall.callType}
-                  answeringMachine={activeCall.answeringMachine}
-                  onEnd={endCall}
-                />
-                <CallDebugPanel />
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="text-[11px] font-mono tracking-widest text-green-400">RECENT IDS</h2>
-                    <button type="button" onClick={() => setDialerOpen(true)}
-                      className="min-h-[44px] px-3 py-1.5 rounded border border-green-600/40 text-[10px] font-mono text-green-300"
-                      data-testid="open-dialer">
-                      OPEN DIALER
-                    </button>
-                  </div>
-                  <PulseIdCard identity={identity} />
-                  <div className="mb-4 space-y-2">
-                    <p className="text-[10px] font-mono text-green-500">ADD A PULSE ID</p>
-                    <textarea
-                      value={pasteId}
-                      onChange={(e) => setPasteId(e.target.value)}
-                      placeholder="Paste a pulse://id?… link"
-                      className="w-full h-16 bg-black/40 border border-green-900/40 rounded px-2 py-2 text-[11px] font-mono text-green-200"
-                      data-testid="paste-pulse-id"
-                    />
-                    <div className="flex gap-2">
-                      <button type="button" onClick={() => saveIdText(pasteId)}
-                        className="min-h-[44px] flex-1 rounded border border-green-700/40 text-[10px] font-mono text-green-300">
-                        SAVE PASTED ID
-                      </button>
-                      <button type="button" onClick={() => setScanning((v) => !v)}
-                        className="min-h-[44px] flex-1 rounded border border-amber-700/40 text-[10px] font-mono text-amber-200"
-                        data-testid="scan-pulse-id">
-                        {scanning ? 'CLOSE CAMERA' : 'SCAN QR'}
-                      </button>
-                    </div>
-                    {scanning && (
-                      <QrScanner
-                        onResult={saveIdText}
-                        onClose={() => setScanning(false)}
-                      />
-                    )}
-                  </div>
-                  {contacts.length === 0 && (
-                    <p className="text-[10px] font-mono text-green-800 mb-3">No recent IDs. Scan or paste someone&apos;s Pulse ID to call them.</p>
-                  )}
-                  <ul className="space-y-2 mb-4">
-                    {contacts.map((c) => (
-                      <li key={c.address} className="flex items-center justify-between gap-2 border border-green-900/30 rounded px-3 py-2">
-                        <div className="min-w-0">
-                          <p className="text-[11px] font-mono text-green-300 truncate">{c.emoji ? `${c.emoji} ` : ''}{c.name}{c.handle ? ` · ${c.handle}` : ''}</p>
-                          {c.note ? <p className="text-[9px] font-mono text-green-600 truncate">{c.note}</p> : null}
-                          <p className="text-[9px] font-mono text-green-800 truncate" data-testid="contact-address">{c.address}</p>
-                        </div>
-                        <button type="button" onClick={() => { removeContact(c.address); refreshLists(); }}
-                          className="min-h-[44px] text-[9px] font-mono text-red-700">REMOVE</button>
-                      </li>
-                    ))}
-                  </ul>
-                  <details className="text-[10px] font-mono text-green-700">
-                    <summary className="cursor-pointer min-h-[44px] flex items-center">Enter an address and key by hand</summary>
-                    <form onSubmit={submitContact} className="grid gap-2 mt-2" data-testid="add-contact">
-                      <input className="bg-black/40 border border-green-900/40 rounded px-2 py-2 text-[11px] font-mono" placeholder="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-                      <input className="bg-black/40 border border-green-900/40 rounded px-2 py-2 text-[11px] font-mono" placeholder="Signaling address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-                      <input className="bg-black/40 border border-green-900/40 rounded px-2 py-2 text-[11px] font-mono" placeholder="Encryption PKX (hex)" value={form.pkx} onChange={(e) => setForm({ ...form, pkx: e.target.value })} />
-                      <input className="bg-black/40 border border-green-900/40 rounded px-2 py-2 text-[11px] font-mono" placeholder="Encryption PKY (hex)" value={form.pky} onChange={(e) => setForm({ ...form, pky: e.target.value })} />
-                      <button type="submit" className="min-h-[44px] rounded border border-green-700/40 text-[10px] font-mono text-green-300">SAVE</button>
+              <CallSettings />
+              <div className="row-actions" style={{ marginTop: 16 }}>
+                <button type="button" className="term-btn amber" onClick={() => setShowAdvanced((v) => !v)}
+                  aria-expanded={showAdvanced} data-testid="open-advanced">
+                  {showAdvanced ? 'Hide advanced' : 'Advanced'}
+                </button>
+              </div>
+              {showAdvanced && (
+                <div className="stack" style={{ marginTop: 16 }} data-testid="advanced-panel">
+                  <SignalingKeyStatus identity={identity} onImported={(next) => { setIdentity(next); refreshLists(); }} />
+                  <details className="term-fold">
+                    <summary>Enter an address and key by hand</summary>
+                    <form onSubmit={submitContact} className="stack" data-testid="add-contact" style={{ marginTop: 8 }}>
+                      <input placeholder="Name" aria-label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                      <input placeholder="Signaling address" aria-label="Signaling address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+                      <input placeholder="Encryption PKX (hex)" aria-label="Encryption PKX" value={form.pkx} onChange={(e) => setForm({ ...form, pkx: e.target.value })} />
+                      <input placeholder="Encryption PKY (hex)" aria-label="Encryption PKY" value={form.pky} onChange={(e) => setForm({ ...form, pky: e.target.value })} />
+                      <button type="submit" className="term-btn">Save contact</button>
                     </form>
                   </details>
-                </>
+                  <CallDebugPanel />
+                </div>
               )}
-            </div>
-          )}
-
-          {tab === 'history' && (
-            <ul className="p-4 space-y-2">
-              {history.length === 0 && <li className="text-[10px] font-mono text-green-800">No calls yet.</li>}
-              {history.map((h) => (
-                <li key={h.id} className="text-[10px] font-mono text-green-400 border-b border-green-950 py-1">
-                  {h.type} · {h.contactUrn} · {h.status} · {h.duration || 0}s
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {tab === 'voicemail' && (
-            <ul className="p-4 space-y-2">
-              <li className="text-[9px] font-mono text-green-800 mb-2">
-                Recordings stay on this device. A live answering-machine message is captured from the WebRTC audio after the call connects. A dialer voicemail is a local recording only — an Elektron signaling packet is too small to carry audio, and {APP_NAME} has no upload server.
-              </li>
-              {voicemails.length === 0 && <li className="text-[10px] font-mono text-green-800">No messages.</li>}
-              {voicemails.map((row) => (
-                <li key={row.id} className="flex items-center justify-between gap-2 border border-green-900/30 rounded px-3 py-2">
-                  <div>
-                    <p className="text-[11px] font-mono text-green-300">{row.direction === 'out' ? 'Left for' : 'From'} {row.fromName || row.fromAddress}</p>
-                    <p className="text-[9px] font-mono text-green-800">{new Date(row.createdAt).toLocaleString()}</p>
+            </main>
+          </>
+        ) : (
+          <>
+            <header className="phone-header">
+              <div>
+                <p className="phone-brand">PULSE<span className="crt-cursor" aria-hidden="true">_</span></p>
+                <h1 className="phone-section">{section}</h1>
+              </div>
+              <SignalMeter identity={identity} />
+            </header>
+            <main className={`phone-screen${tab === 'dial' ? ' is-dial' : ''}`}>
+              {tab === 'contacts' && (
+                <div className="stack">
+                  <p className="lede">People you can call. Your Pulse ID is on Me.</p>
+                  <div className="row-actions">
+                    <button type="button" className="term-btn" onClick={() => setAdding((v) => !v)} data-testid="toggle-add">
+                      {showAdd ? 'Close' : 'Add'}
+                    </button>
                   </div>
-                  <div className="flex gap-2">
-                    <button type="button" onClick={() => playVm(row)} className="text-[9px] font-mono text-green-400">PLAY</button>
-                    <button type="button" onClick={() => deleteVoicemail(row.id).then(refreshLists)} className="text-[9px] font-mono text-red-700">DELETE</button>
+                  {showAdd && (
+                    <div className="stack">
+                      <p className="lede">Paste or scan their Pulse ID. It is how you call them, not a payment.</p>
+                      <textarea
+                        value={pasteId}
+                        onChange={(e) => setPasteId(e.target.value)}
+                        placeholder="Paste a pulse://id?… link"
+                        aria-label="Paste a Pulse ID"
+                        data-testid="paste-pulse-id"
+                      />
+                      <div className="row-actions">
+                        <button type="button" onClick={() => saveIdText(pasteId)} className="term-btn">
+                          Save
+                        </button>
+                        <button type="button" onClick={() => setScanning((v) => !v)} className="term-btn amber" data-testid="scan-pulse-id">
+                          {scanning ? 'Close camera' : 'Scan'}
+                        </button>
+                      </div>
+                      {scanning && (
+                        <QrScanner onResult={saveIdText} onClose={() => setScanning(false)} />
+                      )}
+                    </div>
+                  )}
+                  {contacts.length === 0 && !showAdd && (
+                    <p className="lede">No contacts yet. Add someone to call them.</p>
+                  )}
+                  <ul className="stack" style={{ gap: 0, listStyle: 'none', margin: 0, padding: 0 }}>
+                    {contacts.map((c) => {
+                      const ready = !!(c.pkx && c.pky);
+                      return (
+                        <li key={c.address} className="contact-row">
+                          <div className="contact-main">
+                            <h3>{c.emoji ? `${c.emoji} ` : ''}{c.name}{c.handle ? ` · ${c.handle}` : ''}</h3>
+                            {c.note ? <p>{c.note}</p> : null}
+                          </div>
+                          <button type="button" className="term-btn icon-key" disabled={!ready}
+                            aria-label={`Audio call ${c.name}`}
+                            onClick={() => startOutgoing(toDialerContact(c), 'audio')}>
+                            Call
+                          </button>
+                          <button type="button" className="term-btn icon-key" disabled={!ready}
+                            aria-label={`Video call ${c.name}`}
+                            onClick={() => startOutgoing(toDialerContact(c), 'video')}>
+                            Video
+                          </button>
+                          {removeAddr === c.address ? (
+                            <div className="stack" style={{ minWidth: 120 }}>
+                              <p className="lede" style={{ wordBreak: 'break-all' }} data-testid="contact-address">{c.address}</p>
+                              <button type="button" className="term-btn danger" onClick={() => { removeContact(c.address); setRemoveAddr(''); refreshLists(); }}>
+                                Remove
+                              </button>
+                              <button type="button" className="term-btn" onClick={() => setRemoveAddr('')}>
+                                Keep
+                              </button>
+                            </div>
+                          ) : (
+                            <button type="button" className="term-btn" aria-label={`Remove ${c.name}`} onClick={() => setRemoveAddr(c.address)}>
+                              …
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              {tab === 'recents' && (
+                <div>
+                  <div className="seg">
+                    <button type="button" className="term-btn" aria-pressed={recentsView === 'calls'} onClick={() => setRecentsView('calls')}>Calls</button>
+                    <button type="button" className="term-btn" aria-pressed={recentsView === 'mail'} onClick={() => setRecentsView('mail')}>Mail</button>
                   </div>
-                </li>
-              ))}
-            </ul>
-          )}
+                  {recentsView === 'calls' ? (
+                    <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                      {history.length === 0 && <li className="lede">No calls yet.</li>}
+                      {history.map((h) => (
+                        <li key={h.id} className="history-row">
+                          <div>
+                            <div>{h.contactUrn}</div>
+                            <div className="lede">{h.type} · {historyWord(h.status)} · {h.duration || 0}s</div>
+                          </div>
+                          <button type="button" className="term-btn icon-key" onClick={() => callBack(h)} aria-label={`Call ${h.contactUrn}`}>
+                            Call
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <ul className="stack" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                      <li className="lede">
+                        Messages stay on this phone. A recording you make in Dial is not sent.
+                        The answering machine only runs when incoming calls are off, and it records the live call here.
+                      </li>
+                      {voicemails.length === 0 && <li className="lede">No messages.</li>}
+                      {voicemails.map((row) => (
+                        <li key={row.id} className="history-row">
+                          <div>
+                            <div>{row.direction === 'out' ? 'Left for' : 'From'} {row.fromName || row.fromAddress}</div>
+                            <div className="lede">{new Date(row.createdAt).toLocaleString()}</div>
+                          </div>
+                          <div className="row-actions">
+                            <button type="button" className="term-btn" onClick={() => playVm(row)}>Play</button>
+                            <button type="button" className="term-btn danger" onClick={() => deleteVoicemail(row.id).then(refreshLists)}>Delete</button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
-          {tab === 'settings' && (
-            <div className="p-4 space-y-4">
-              <CallSettings />
-              <CallDebugPanel />
-            </div>
-          )}
-        </section>
-      </main>
+              {tab === 'dial' && (
+                <PhoneDialer
+                  embedded
+                  isOpen={!activeCall}
+                  onClose={() => setTab('contacts')}
+                  contacts={contacts.map(toDialerContact)}
+                  onCall={startOutgoing}
+                  onSendVoicemail={onSendVoicemail}
+                />
+              )}
 
-      <PhoneDialer
-        isOpen={dialerOpen && !activeCall}
-        onClose={() => setDialerOpen(false)}
-        contacts={contacts.map(toDialerContact)}
-        onCall={startOutgoing}
-        onSendVoicemail={onSendVoicemail}
-      />
-
-      {incoming && !activeCall && (
-        <IncomingCallAlert
-          caller={incoming.callerInfo}
-          signal={incoming.signal}
-          onAccept={acceptIncoming}
-          onDecline={() => declineIncoming('declined')}
-          onMissed={() => declineIncoming('missed')}
-        />
-      )}
+              {tab === 'me' && (
+                <div className="stack">
+                  <h2 className="phone-section" style={{ fontSize: 16 }}>Your {APP_NAME} ID</h2>
+                  <PulseIdCard identity={identity} />
+                  <button type="button" className="term-btn amber" data-testid="open-settings" onClick={() => setPanel('settings')}>
+                    Settings
+                  </button>
+                </div>
+              )}
+            </main>
+            <nav className="phone-tabs" aria-label="Phone">
+              {TABS.map((item) => {
+                const Icon = item.icon;
+                const current = tab === item.id;
+                return (
+                  <button key={item.id} type="button" aria-current={current ? 'page' : undefined}
+                    data-testid={`tab-${item.id}`}
+                    onClick={() => setTab(item.id)}>
+                    <Icon size={18} aria-hidden="true" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
+          </>
+        )}
+      </div>
     </div>
   );
 }

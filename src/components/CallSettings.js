@@ -139,8 +139,8 @@ export default function CallSettings() {
             ? <FiPhone size={14} className="text-green-500" />
             : <FiPhoneOff size={14} className="text-red-500" />}
           <div>
-            <p className="text-[10px] font-mono text-green-400">INCOMING CALLS</p>
-            <p className="text-[8px] font-mono text-green-700/50">
+            <p className="text-sm font-mono text-green-400">INCOMING CALLS</p>
+            <p className="text-xs font-mono text-green-200/80">
               {settings.accept_calls ? 'Accepting calls' : 'Incoming calls blocked on this device'}
             </p>
           </div>
@@ -156,13 +156,13 @@ export default function CallSettings() {
 
       <div className="flex items-center justify-between gap-3 p-3 rounded-lg border border-amber-900/30 bg-black/20">
         <div>
-          <p className="text-[10px] font-mono text-amber-300">Accept recently confirmed signals (testing)</p>
-          <p className="text-[8px] font-mono text-green-700/60 mt-1">
+          <p className="text-sm font-mono text-amber-300">Accept recently confirmed signals (testing)</p>
+          <p className="text-xs font-mono text-green-200/80 mt-1">
             {settings.accept_recent_confirmed
               ? `On by default. A confirmed RING or ANSW is accepted when its block time is within ${RECENT_CONFIRMED_SIGNAL_SEC} seconds. Older signals are ignored.`
               : 'Off. Confirmed RING and ANSW transactions are ignored.'}
           </p>
-          <p className="text-[8px] font-mono text-amber-500/70 mt-1">
+          <p className="text-xs font-mono text-amber-500/70 mt-1">
             Measurement only, not the final design. If a signal shows up only after it confirms, the phone rings about a minute late. A ring older than about 2 minutes is already stale for a live call.
           </p>
         </div>
@@ -183,8 +183,8 @@ export default function CallSettings() {
           <div className="flex items-center gap-2">
             <FiMic size={14} className={settings.answering_machine_enabled && !settings.accept_calls ? 'text-amber-400' : 'text-green-700/40'} />
             <div>
-              <p className="text-[10px] font-mono text-green-400">ANSWERING MACHINE</p>
-              <p className="text-[8px] font-mono text-green-700/50">
+              <p className="text-sm font-mono text-green-400">ANSWERING MACHINE</p>
+              <p className="text-xs font-mono text-green-200/80">
                 {settings.accept_calls
                   ? 'Turn off incoming calls first'
                   : settings.answering_machine_enabled
@@ -207,31 +207,31 @@ export default function CallSettings() {
 
         {settings.answering_machine_enabled && !settings.accept_calls && (
           <div className="mt-3 pt-3 border-t border-amber-900/20">
-            <p className="text-[9px] font-mono text-amber-500/60 mb-2">GREETING (THIS DEVICE)</p>
+            <p className="text-xs font-mono text-amber-500/60 mb-2">GREETING (THIS DEVICE)</p>
             <div className="flex items-center gap-2 flex-wrap">
               {isRecording ? (
                 <button type="button" onClick={stopRecording}
-                  className="flex items-center gap-1 px-3 py-1.5 rounded border border-red-600/40 bg-red-950/30 text-red-400 text-[9px] font-mono"
+                  className="flex items-center gap-1 px-3 py-1.5 rounded border border-red-600/40 bg-red-950/30 text-red-400 text-xs font-mono"
                   data-testid="call-stop-recording">
                   <FiSquare size={10} /> STOP
                 </button>
               ) : (
                 <button type="button" onClick={startRecording}
-                  className="flex items-center gap-1 px-3 py-1.5 rounded border border-amber-600/30 bg-amber-950/20 text-amber-400 text-[9px] font-mono"
+                  className="flex items-center gap-1 px-3 py-1.5 rounded border border-amber-600/30 bg-amber-950/20 text-amber-400 text-xs font-mono"
                   data-testid="call-start-recording">
                   <FiMic size={10} /> RECORD
                 </button>
               )}
               {(recordingBlob || greetingUrl) && (
                 <button type="button" onClick={playRecording} disabled={isPlaying}
-                  className="flex items-center gap-1 px-2 py-1.5 rounded border border-green-900/30 text-green-500 text-[9px] font-mono"
+                  className="flex items-center gap-1 px-2 py-1.5 rounded border border-green-900/30 text-green-500 text-xs font-mono"
                   data-testid="call-play-greeting">
                   <FiPlay size={10} /> PLAY
                 </button>
               )}
               {recordingBlob && (
                 <button type="button" onClick={saveGreetingLocal}
-                  className="flex items-center gap-1 px-2 py-1.5 rounded border border-green-600/30 bg-green-950/20 text-green-400 text-[9px] font-mono"
+                  className="flex items-center gap-1 px-2 py-1.5 rounded border border-green-600/30 bg-green-950/20 text-green-400 text-xs font-mono"
                   data-testid="call-save-greeting">
                   <FiSave size={10} /> SAVE
                 </button>
@@ -245,15 +245,15 @@ export default function CallSettings() {
               )}
             </div>
             {settings.has_greeting && !recordingBlob && (
-              <p className="text-[8px] font-mono text-green-700/40 mt-2">Greeting stored locally. It is played over the call after you auto-answer.</p>
+              <p className="text-xs font-mono text-green-200/80 mt-2">Greeting stored locally. It is played over the call after you auto-answer.</p>
             )}
           </div>
         )}
       </div>
 
       <div className="p-3 rounded-lg border border-green-900/20 bg-black/20">
-        <p className="text-[10px] font-mono text-green-400 mb-2">STATUS MESSAGE</p>
-        <p className="text-[8px] font-mono text-green-700/50 mb-2">Kept on this device. Not published.</p>
+        <p className="text-sm font-mono text-green-300 mb-2">NOTE ON THIS PHONE</p>
+        <p className="text-xs font-mono text-green-200/80 mb-2">Saved here only. The other person does not see it.</p>
         <div className="flex gap-2">
           <input
             type="text"
@@ -261,11 +261,11 @@ export default function CallSettings() {
             onChange={(e) => setStatusMessage(e.target.value)}
             maxLength={100}
             placeholder="Away"
-            className="flex-1 bg-black/30 border border-green-900/20 rounded px-2 py-1.5 text-[10px] font-mono text-green-400 placeholder-green-800/30 focus:outline-none focus:border-green-700/40"
+            className="flex-1 bg-black/30 border border-green-900/20 rounded px-2 py-1.5 text-sm font-mono text-green-400 placeholder-green-800/30 focus:outline-none focus:border-green-700/40"
             data-testid="call-status-message"
           />
           <button type="button" onClick={() => { persist({ status_message: statusMessage }); toast.success('Status saved'); }}
-            className="px-3 py-1.5 rounded border border-green-600/30 bg-green-950/20 text-green-400 text-[9px] font-mono"
+            className="px-3 py-1.5 rounded border border-green-600/30 bg-green-950/20 text-green-400 text-xs font-mono"
             data-testid="call-save-status">
             SAVE
           </button>
