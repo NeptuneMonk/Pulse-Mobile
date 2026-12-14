@@ -1,4 +1,4 @@
-import { getIceServers, iceConfigSummary } from './ice';
+import { getIceServers, iceConfigSummary, parseTurnExtra } from './ice';
 
 const SUPTURN_TURN = [
   'turn:supturn.com:3478?transport=udp',
@@ -52,6 +52,37 @@ test('an env TURN url replaces only the supturn TURN entries', () => {
   expect(servers[servers.length - 1].username).toBe('caller');
   expect(servers[servers.length - 1].credential).toBe('secret');
   expect(JSON.stringify(iceConfigSummary(servers))).not.toContain('secret');
+});
+
+test('REACT_APP_TURN_EXTRA appends another provider after supturn', () => {
+  const extra = 'turn:relay.example:3478?transport=udp,turn:relay.example:443?transport=tcp|pulse|secret';
+  const servers = getIceServers({ REACT_APP_TURN_EXTRA: extra });
+  const urls = urlsOf(servers);
+  expect(urls.slice(0, 7)).toEqual([
+    'stun:stun.l.google.com:19302',
+    'stun:stun1.l.google.com:19302',
+    'stun:stun2.l.google.com:19302',
+    'stun:supturn.com:3478',
+    ...SUPTURN_TURN,
+  ]);
+  expect(urls.slice(7)).toEqual([
+    'turn:relay.example:3478?transport=udp',
+    'turn:relay.example:443?transport=tcp',
+  ]);
+  const added = servers[servers.length - 1];
+  expect(added.username).toBe('pulse');
+  expect(added.credential).toBe('secret');
+  expect(JSON.stringify(iceConfigSummary(servers))).not.toContain('secret');
+  expect(parseTurnExtra('')).toEqual([]);
+  expect(parseTurnExtra('off')).toEqual([]);
+});
+
+test('two extra providers stay in the listed order', () => {
+  const servers = parseTurnExtra('turn:a.example:3478|one|aa;turn:b.example:3478|two|bb');
+  expect(servers.map((server) => server.urls)).toEqual([
+    'turn:a.example:3478',
+    'turn:b.example:3478',
+  ]);
 });
 
 test('REACT_APP_TURN_URL=off disables TURN and keeps STUN', () => {

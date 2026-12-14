@@ -15,6 +15,8 @@
  * audio. The offer is still built only after the microphone promise settles.
  */
 
+import { CALL_VIDEO_CONSTRAINTS } from './videoCap';
+
 export function mediaDevicesAvailable() {
   return typeof navigator !== 'undefined'
     && typeof navigator.mediaDevices !== 'undefined'
@@ -98,6 +100,7 @@ export async function requestUserMedia({
   audio = true,
   video = false,
   facingMode = 'user',
+  videoConstraints = null,
   onWaiting,
 } = {}) {
   if (!audio && !video) throw mediaError('failed', 'mic', 'Nothing was requested');
@@ -108,7 +111,7 @@ export async function requestUserMedia({
   const constraints = {};
   if (audio) constraints.audio = { echoCancellation: true, noiseSuppression: true };
   if (video) {
-    constraints.video = { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } };
+    constraints.video = videoConstraints || { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } };
   }
   try {
     return await navigator.mediaDevices.getUserMedia(constraints);
@@ -130,7 +133,12 @@ export async function requestCallMedia({ video = false, onWaiting } = {}) {
   if (!video) return { stream: audioStream, video: false, fellBack: false, cameraError: null };
   if (typeof onWaiting === 'function') onWaiting({ step: 'camera' });
   try {
-    const cameraStream = await requestUserMedia({ audio: false, video: true, facingMode: 'user' });
+    const cameraStream = await requestUserMedia({
+      audio: false,
+      video: true,
+      facingMode: 'user',
+      videoConstraints: CALL_VIDEO_CONSTRAINTS,
+    });
     const stream = new MediaStream([
       ...audioStream.getAudioTracks(),
       ...cameraStream.getVideoTracks(),

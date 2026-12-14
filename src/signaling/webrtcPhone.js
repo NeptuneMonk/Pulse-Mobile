@@ -24,6 +24,8 @@ import { fetchUnseenMempoolTxs } from './mempoolList';
 import { fetchHexWithRetry, txFromHex } from './txHex';
 import { compressSDP, decompressSDP } from './sdpCompress';
 import { limitCallCodecs, preferCallCodecs } from './callCodecs';
+import { waitForIceGathering } from './iceGather';
+import { capOutboundVideo } from '../phone/videoCap';
 import {
   callStamp, judgeCall, payloadHash, persistedSeenCalls, readCallId, splitCallSalt, timestampFromSalt,
 } from './callAuth';
@@ -57,6 +59,7 @@ export async function createMediaConnection({ video = false, onWaiting } = {}) {
   for (const track of media.stream.getTracks()) {
     pc.addTrack(track, media.stream);
   }
+  await capOutboundVideo(pc);
 
   return {
     pc,
@@ -85,19 +88,8 @@ export async function createOffer(pc) {
     await pc.setLocalDescription(offer);
   }
 
-  // Wait for ICE gathering to complete (so all candidates are in the SDP)
-  await new Promise((resolve) => {
-    if (pc.iceGatheringState === 'complete') return resolve();
-    const checkState = () => {
-      if (pc.iceGatheringState === 'complete') {
-        pc.removeEventListener('icegatheringstatechange', checkState);
-        resolve();
-      }
-    };
-    pc.addEventListener('icegatheringstatechange', checkState);
-    // Timeout after 5 seconds — proceed with whatever candidates we have
-    setTimeout(resolve, 5000);
-  });
+  await waitForIceGathering(pc);
+  await capOutboundVideo(pc);
 
   return pc.localDescription.sdp;
 }
@@ -121,18 +113,8 @@ export async function createAnswer(pc, offerSDP) {
     await pc.setLocalDescription(answer);
   }
 
-  // Wait for ICE gathering
-  await new Promise((resolve) => {
-    if (pc.iceGatheringState === 'complete') return resolve();
-    const checkState = () => {
-      if (pc.iceGatheringState === 'complete') {
-        pc.removeEventListener('icegatheringstatechange', checkState);
-        resolve();
-      }
-    };
-    pc.addEventListener('icegatheringstatechange', checkState);
-    setTimeout(resolve, 5000);
-  });
+  await waitForIceGathering(pc);
+  await capOutboundVideo(pc);
 
   return pc.localDescription.sdp;
 }
