@@ -78,6 +78,67 @@ export function getIceServers(env = process.env) {
   return servers;
 }
 
+/** Opt-in test: ?relay=tcp forces a TCP-only TURN relay. ?relay=auto clears it. */
+export const RELAY_MODE_KEY = 'pulse_relay_mode';
+
+export function relayQuery(search) {
+  const value = new URLSearchParams(search || '').get('relay');
+  if (value === 'tcp' || value === 'auto') return value;
+  return null;
+}
+
+export function readRelayMode(storage) {
+  try {
+    return storage && storage.getItem(RELAY_MODE_KEY) === 'tcp' ? 'tcp' : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+/** Apply the page query, then return the stored mode. Default is auto. */
+export function syncRelayMode(search, storage) {
+  const query = relayQuery(search);
+  try {
+    if (query === 'tcp') storage.setItem(RELAY_MODE_KEY, 'tcp');
+    else if (query === 'auto') storage.removeItem(RELAY_MODE_KEY);
+  } catch { /* private mode */ }
+  return readRelayMode(storage);
+}
+
+export function isTcpTransport(url) {
+  return /(?:^|[?&])transport=tcp(?:&|$)/i.test(String(url || ''));
+}
+
+/** Drop every URL that is not TURN-over-TCP. Credentials on a kept entry stay. */
+export function tcpOnlyServers(servers) {
+  const next = [];
+  for (const server of servers || []) {
+    const urls = (Array.isArray(server.urls) ? server.urls : [server.urls])
+      .filter((url) => isTcpTransport(url));
+    if (!urls.length) continue;
+    next.push({ ...server, urls: urls.length === 1 ? urls[0] : urls });
+  }
+  return next;
+}
+
+/**
+ * auto: the full server list and the browser's default transport policy.
+ * tcp: iceTransportPolicy relay, and only transport=tcp URLs.
+ */
+function browserStorage() {
+  if (typeof window === 'undefined') return null;
+  try { return window.localStorage; } catch { return null; }
+}
+
+export function iceForCall(env = process.env, storage) {
+  const store = storage === undefined ? browserStorage() : storage;
+  const mode = readRelayMode(store);
+  if (mode !== 'tcp') {
+    return { mode: 'auto', policy: null, servers: getIceServers(env) };
+  }
+  return { mode: 'tcp', policy: 'relay', servers: tcpOnlyServers(getIceServers(env)) };
+}
+
 /** Hostnames for the call log. Credentials are never included. */
 export function iceConfigSummary(servers = getIceServers()) {
   const hosts = [];

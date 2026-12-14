@@ -14,7 +14,7 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { Buffer } from 'buffer';
 import { eciesDecrypt, unwrapSEC } from '../crypto/ecies';
 import { buildAndBroadcast } from './txBuilder';
-import { getIceServers, iceConfigSummary } from '../config/ice';
+import { iceConfigSummary, iceForCall, syncRelayMode } from '../config/ice';
 import { getMempoolApiBase, getMempoolWsUrl, addressTxsUrl } from '../config/chain';
 import { requestCallMedia } from '../phone/mediaPermissions';
 import { stageLog } from '../phone/callDebugLog';
@@ -52,9 +52,14 @@ function isOutboundTxid(txid) {
  */
 export async function createMediaConnection({ video = false, onWaiting } = {}) {
   const media = await requestCallMedia({ video, onWaiting });
-  const iceServers = getIceServers();
-  stageLog('ICE_CONFIG', iceConfigSummary(iceServers));
-  const pc = new RTCPeerConnection({ iceServers });
+  const search = typeof window === 'undefined' ? '' : window.location.search;
+  const storage = typeof window === 'undefined' ? null : window.localStorage;
+  syncRelayMode(search, storage);
+  const ice = iceForCall();
+  stageLog('ICE_MODE', { mode: ice.mode, policy: ice.policy || 'default', ...iceConfigSummary(ice.servers) });
+  const pcConfig = { iceServers: ice.servers };
+  if (ice.policy) pcConfig.iceTransportPolicy = ice.policy;
+  const pc = new RTCPeerConnection(pcConfig);
 
   for (const track of media.stream.getTracks()) {
     pc.addTrack(track, media.stream);
