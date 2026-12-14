@@ -10,7 +10,7 @@ export default function App() {
   return (
     <>
       <PulseApp />
-      <Toaster theme="dark" position="bottom-center" />
+      <Toaster theme="dark" position="top-center" />
     </>
   );
 }

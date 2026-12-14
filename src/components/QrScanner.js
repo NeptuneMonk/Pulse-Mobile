@@ -178,15 +178,15 @@ export default function QrScanner({ onResult, onClose }) {
   return (
     <div className="mb-3" data-testid="qr-scanner">
       {phase === 'waiting' && (
-        <p className="text-[10px] font-mono text-amber-300 animate-pulse mb-2" data-testid="qr-waiting">
+        <p className="text-sm font-mono text-amber-200 mb-2" data-testid="qr-waiting">
           WAITING FOR CAMERA PERMISSION. The scanner has not started.
         </p>
       )}
       {phase === 'error' && (
         <div className="mb-2" data-testid="qr-perm-error">
-          <p className="text-[10px] font-mono text-red-300 mb-2">{permissionMessage(error)}</p>
+          <p className="text-sm font-mono text-red-200 mb-2">{permissionMessage(error)}</p>
           <button type="button" onClick={() => setAttempt((n) => n + 1)}
-            className="min-h-[44px] px-3 rounded border border-amber-700/50 text-[10px] font-mono text-amber-200">
+            className="term-btn amber">
             RETRY CAMERA
           </button>
         </div>
@@ -200,12 +200,12 @@ export default function QrScanner({ onResult, onClose }) {
         autoPlay
       />
       {notice && (
-        <p className="mt-2 text-[10px] font-mono text-amber-200" data-testid="qr-parse-error" role="status">
+        <p className="mt-2 text-sm font-mono text-amber-200" data-testid="qr-parse-error" role="status">
           {notice}
         </p>
       )}
       <button type="button" onClick={onClose}
-        className="mt-2 min-h-[44px] px-3 rounded border border-green-800 text-[10px] font-mono text-green-400">
+        className="term-btn mt-2">
         CANCEL SCAN
       </button>
     </div>

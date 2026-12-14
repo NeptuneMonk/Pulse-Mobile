@@ -35,6 +35,7 @@ export default function PhoneDialer({
   contacts,       // Array of { address, urn, image, hasKeys, pkx, pky }
   onCall,          // (contact, callType) => void — parent opens the WebRTC call
   onSendVoicemail, // (contact, blob) => void — send voicemail as encrypted DM
+  embedded = false,
 }) {
   const [search, setSearch] = useState('');
   const [micAvailable, setMicAvailable] = useState(null);
@@ -208,18 +209,18 @@ export default function PhoneDialer({
 
   if (!isOpen) return null;
 
+  const frameClass = embedded
+    ? 'phone-dialer-embed'
+    : 'fixed inset-0 z-50 flex items-center justify-center bg-black/80';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
-         data-testid="phone-dialer-overlay">
-      <div className="w-full max-w-sm mx-4 rounded-lg overflow-hidden"
-           style={{
+    <div className={frameClass} data-testid="phone-dialer-overlay">
+      <div className={embedded ? 'flex flex-col h-full min-h-0' : 'relative w-full max-w-sm mx-4 overflow-hidden'}
+           style={embedded ? undefined : {
              background: '#0a1a0a',
              border: '2px solid #1a3a1a',
              boxShadow: '0 0 40px rgba(0,255,0,0.05), inset 0 0 60px rgba(0,0,0,0.5)',
            }}>
-        {/* Scan lines overlay */}
-        <div className="pointer-events-none absolute inset-0 z-10 rounded-lg"
-             style={{ background: 'repeating-linear-gradient(0deg,transparent 0px,transparent 2px,rgba(0,0,0,0.08) 2px,rgba(0,0,0,0.08) 4px)' }} />
 
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-green-900/30">
@@ -229,15 +230,16 @@ export default function PhoneDialer({
           </div>
           <div className="flex items-center gap-2">
             {/* Mic status */}
-            <div className={`flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-mono ${
-              micAvailable === null ? 'text-amber-500/60' :
-              micAvailable ? 'text-green-500/80' : 'text-red-500/80'
+            <div className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-mono ${
+              micAvailable === null ? 'text-amber-200' :
+              micAvailable ? 'text-green-200' : 'text-red-200'
             }`} data-testid="phone-mic-status">
               {micAvailable === null ? <FiMic size={10} className="animate-pulse" /> :
                micAvailable ? <FiMic size={10} /> : <FiMicOff size={10} />}
               {micPhase === 'waiting' ? 'WAITING FOR PERMISSION' : micAvailable ? 'MIC OK' : 'MIC BLOCKED'}
             </div>
-            <button onClick={onClose} className="text-green-700 hover:text-green-400 transition-colors"
+            <button onClick={onClose} className="text-green-200"
+                    aria-label="Close dialer"
                     data-testid="phone-close-btn">
               <FiX size={16} />
             </button>
@@ -367,8 +369,8 @@ export default function PhoneDialer({
             {callState === 'vm_sending' && (
               <div className="text-center px-4">
                 <FiVoicemail size={20} className="text-amber-400 mx-auto mb-2 animate-spin" />
-                <p className="text-[10px] font-mono text-amber-400 animate-pulse">
-                  SENDING VOICEMAIL...
+                <p className="text-sm font-mono text-amber-200">
+                  SAVING ON THIS PHONE...
                 </p>
               </div>
             )}
@@ -377,20 +379,22 @@ export default function PhoneDialer({
             {callState === 'vm_sent' && (
               <div className="text-center px-4">
                 <FiVoicemail size={20} className="text-green-400 mx-auto mb-2" />
-                <p className="text-[10px] font-mono text-green-400">
-                  VOICEMAIL SENT
+                <p className="text-sm font-mono text-green-300">
+                  SAVED ON THIS PHONE
                 </p>
-                <p className="text-[8px] font-mono text-green-700/50 mt-1">
-                  Message delivered to {selectedContact?.urn || 'contact'}
+                <p className="text-xs font-mono text-green-200/80 mt-1">
+                  Kept on this phone for {selectedContact?.urn || 'this contact'}. It was not sent.
                 </p>
               </div>
             )}
 
             {/* Hang up button */}
             <button onClick={hangUp}
-              className="w-14 h-14 rounded-full bg-red-900/60 border-2 border-red-600/40 flex items-center justify-center hover:bg-red-800/60 transition-all mt-2"
-              data-testid="phone-hangup-btn">
-              <FiPhoneOff size={20} className="text-red-400" />
+              className="call-key danger mt-2"
+              data-testid="phone-hangup-btn"
+              aria-label="Hang up">
+              <FiPhoneOff size={20} />
+              <span>Hang up</span>
             </button>
           </div>
         ) : (
@@ -412,10 +416,10 @@ export default function PhoneDialer({
             </div>
 
             {/* Contact List */}
-            <div className="px-2 py-2 overflow-y-auto" style={{ maxHeight: 320 }}
+            <div className={`px-2 py-2 overflow-y-auto dialer-list ${embedded ? '' : ''}`} style={embedded ? undefined : { maxHeight: 320 }}
                  data-testid="phone-contact-list">
               {filtered.length === 0 ? (
-                <div className="flex items-center justify-center py-8 text-green-800/50 text-[10px] font-mono">
+                <div className="flex items-center justify-center py-8 text-sm font-mono text-green-200/80">
                   {search ? 'NO CONTACTS FOUND' : 'NO CONTACTS WITH ENCRYPTION KEYS'}
                 </div>
               ) : (
@@ -443,11 +447,11 @@ export default function PhoneDialer({
                     </div>
                     {/* Info */}
                     <div className="flex-1 min-w-0 text-left">
-                      <p className="text-[10px] font-mono text-green-400 truncate">
+                      <p className="text-sm font-mono text-green-100 truncate">
                         {contact.urn || `${contact.address?.slice(0, 12)}...`}
                       </p>
-                      <p className="text-[8px] font-mono text-green-700/50 truncate">
-                        {contact.address?.slice(0, 16)}...
+                      <p className="text-xs font-mono text-green-200/80 truncate">
+                        {contact.hasKeys ? 'Ready to call' : 'No key on this contact'}
                       </p>
                     </div>
                     {/* Call action buttons */}
@@ -461,39 +465,29 @@ export default function PhoneDialer({
                       <button
                         onClick={() => startCall(contact, 'audio')}
                         disabled={!contact.hasKeys || !micAvailable}
-                        className={`w-11 h-11 rounded-full flex items-center justify-center border transition-all ${
-                          contact.hasKeys && micAvailable
-                            ? 'border-green-700/40 bg-green-950/30 hover:bg-green-900/50 hover:border-green-500/50 cursor-pointer'
-                            : 'border-green-900/20 bg-transparent cursor-not-allowed'
-                        }`}
-                        title="Audio Call"
+                        className="term-btn icon-key"
+                        aria-label={`Audio call ${contact.urn || 'contact'}`}
                         data-testid={`phone-audio-${contact.urn || contact.address?.slice(0, 8)}`}>
-                        <FiPhone size={13} className={contact.hasKeys ? 'text-green-500' : 'text-green-900/30'} />
+                        <FiPhone size={16} aria-hidden="true" />
+                        Call
                       </button>
-                      {/* Video call button */}
                       <button
                         onClick={() => startCall(contact, 'video')}
                         disabled={!contact.hasKeys || !micAvailable}
-                        className={`w-11 h-11 rounded-full flex items-center justify-center border transition-all ${
-                          contact.hasKeys && micAvailable
-                            ? 'border-green-700/40 bg-green-950/30 hover:bg-green-900/50 hover:border-green-500/50 cursor-pointer'
-                            : 'border-green-900/20 bg-transparent cursor-not-allowed'
-                        }`}
-                        title="Video Call"
+                        className="term-btn icon-key"
+                        aria-label={`Video call ${contact.urn || 'contact'}`}
                         data-testid={`phone-video-${contact.urn || contact.address?.slice(0, 8)}`}>
-                        <FiVideo size={13} className={contact.hasKeys ? 'text-green-500' : 'text-green-900/30'} />
+                        <FiVideo size={16} aria-hidden="true" />
+                        Video
                       </button>
                       <button
                         onClick={() => leaveVoicemail(contact)}
                         disabled={!contact.hasKeys || !micAvailable}
-                        className={`w-11 h-11 rounded-full flex items-center justify-center border transition-all ${
-                          contact.hasKeys && micAvailable
-                            ? 'border-amber-700/40 bg-amber-950/20 hover:bg-amber-900/40 cursor-pointer'
-                            : 'border-green-900/20 bg-transparent cursor-not-allowed'
-                        }`}
-                        title="Record a voicemail on this device"
+                        className="term-btn icon-key amber"
+                        aria-label={`Record a message for ${contact.urn || 'contact'} on this phone`}
                         data-testid={`phone-vm-${contact.urn || contact.address?.slice(0, 8)}`}>
-                        <FiVoicemail size={13} className={contact.hasKeys ? 'text-amber-400' : 'text-green-900/30'} />
+                        <FiVoicemail size={16} aria-hidden="true" />
+                        Note
                       </button>
                     </div>
                   </div>
@@ -503,12 +497,12 @@ export default function PhoneDialer({
 
             {/* Footer hint */}
             <div className="px-4 py-2 border-t border-green-900/20">
-              <p className="text-[8px] font-mono text-green-800/40 text-center">
+              <p className="text-xs font-mono text-green-200/80 text-center leading-relaxed">
                 {micPhase === 'waiting'
-                  ? 'WAITING FOR MICROPHONE PERMISSION — NO CALL IS PLACED UNTIL YOU CHOOSE'
+                  ? 'The microphone prompt is so a call can start. Nothing is sent until you tap a button.'
                   : micAvailable === false
                     ? permissionMessage(micError)
-                    : `${filtered.filter(c => c.hasKeys).length} CONTACTS AVAILABLE`
+                    : `${filtered.filter(c => c.hasKeys).length} contacts ready`
                 }
               </p>
               {micPhase === 'error' && (

@@ -15,7 +15,7 @@ const MAX_ENTRIES = 100;
  * @property {string} contactImage - Profile image URL (if available)
  * @property {number} timestamp - Unix timestamp (ms)
  * @property {number} duration - Call duration in seconds (0 for missed)
- * @property {'completed'|'missed'|'failed'|'declined'|'no_answer'} status
+ * @property {'completed'|'missed'|'failed'|'declined'|'no_answer'|'ringing'} status
  * @property {string} network - e.g., 'btc-testnet'
  */
 
@@ -52,6 +52,16 @@ export function updateCallDuration(id, duration) {
     rec.status = 'completed';
     _save(records);
   }
+}
+
+/** Set duration and status together. Does not force completed. */
+export function updateCallOutcome(id, { duration, status } = {}) {
+  const records = _load();
+  const rec = records.find(r => r.id === id);
+  if (!rec) return;
+  if (duration != null) rec.duration = duration;
+  if (status) rec.status = status;
+  _save(records);
 }
 
 export function getCallHistory() {
