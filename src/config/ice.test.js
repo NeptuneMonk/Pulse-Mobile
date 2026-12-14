@@ -1,4 +1,6 @@
-import { getIceServers, iceConfigSummary, parseTurnExtra } from './ice';
+import {
+  getIceServers, iceConfigSummary, iceForCall, parseTurnExtra, syncRelayMode, tcpOnlyServers,
+} from './ice';
 
 const SUPTURN_TURN = [
   'turn:supturn.com:3478?transport=udp',
@@ -83,6 +85,42 @@ test('two extra providers stay in the listed order', () => {
     'turn:a.example:3478',
     'turn:b.example:3478',
   ]);
+});
+
+function memoryStorage(initial) {
+  const data = { ...(initial || {}) };
+  return {
+    getItem: (key) => (Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null),
+    setItem: (key, value) => { data[key] = String(value); },
+    removeItem: (key) => { delete data[key]; },
+  };
+}
+
+test('the default call uses every ICE server and does not force relay', () => {
+  const storage = memoryStorage();
+  const ice = iceForCall({}, storage);
+  expect(ice.mode).toBe('auto');
+  expect(ice.policy).toBeNull();
+  expect(urlsOf(ice.servers)).toEqual(urlsOf(getIceServers({})));
+});
+
+test('?relay=tcp keeps only transport=tcp and sticks until ?relay=auto', () => {
+  const storage = memoryStorage();
+  expect(syncRelayMode('?relay=tcp', storage)).toBe('tcp');
+  const extra = 'turn:66.35.106.107:3478?transport=udp,turn:66.35.106.107:3478?transport=tcp,turn:66.35.106.107:443?transport=tcp|pulse|secret';
+  const ice = iceForCall({ REACT_APP_TURN_EXTRA: extra }, storage);
+  expect(ice.policy).toBe('relay');
+  expect(urlsOf(ice.servers)).toEqual([
+    'turn:supturn.com:3478?transport=tcp',
+    'turn:supturn.com:443?transport=tcp',
+    'turn:66.35.106.107:3478?transport=tcp',
+    'turn:66.35.106.107:443?transport=tcp',
+  ]);
+  expect(JSON.stringify(iceConfigSummary(ice.servers))).not.toContain('secret');
+  expect(syncRelayMode('', storage)).toBe('tcp');
+  expect(syncRelayMode('?relay=auto', storage)).toBe('auto');
+  expect(iceForCall({}, storage).policy).toBeNull();
+  expect(tcpOnlyServers([{ urls: 'stun:stun.l.google.com:19302' }])).toEqual([]);
 });
 
 test('REACT_APP_TURN_URL=off disables TURN and keeps STUN', () => {
