@@ -1,13 +1,13 @@
 {
   "name": "Pulse Mobile",
   "short_name": "Pulse",
-  "description": "A phone for encrypted voice and video calls.",
-  "start_url": ".",
+  "description": "A private, peer-to-peer phone for the decentralized world. Call setup travels over the Elektron blockchain, then connects directly with secure WebRTC.",
+  "start_url": "./#app",
   "scope": ".",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#070b07",
-  "theme_color": "#070b07",
+  "background_color": "#0B0B14",
+  "theme_color": "#0B0B14",
   "icons": [
     {
       "src": "icon-192.png",
@@ -18,6 +18,12 @@
     {
       "src": "icon-512.png",
       "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "apple-touch-icon.png",
+      "sizes": "180x180",
       "type": "image/png",
       "purpose": "any"
     }

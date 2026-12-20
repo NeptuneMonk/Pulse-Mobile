@@ -14,6 +14,8 @@ https://neptunemonk.github.io/Pulse-Mobile/
 
 The asset base path is `/Pulse-Mobile`, set by `package.json` `"homepage"` and `PUBLIC_URL` in the workflow. The repository name is case-sensitive in that URL. Enable GitHub Pages for the repository (source: GitHub Actions) before the first deploy.
 
+GitHub Pages has no SPA rewrite, so `/Pulse-Mobile/` is the only entry URL. First-time web visitors see the landing page. The phone app opens immediately when a signaling key is already stored, when the URL is `#app` or includes `?relay=`, or when the installed PWA launches. Returning users can open the landing page again at `#about`.
+
 The same tree is also kept under `beacon/` on `cthulhuwebapp` so the extraction stays next to the code it came from. That copy does not change the Cthulhu app. Pages for the product belongs on this repository, because the base path is `/Pulse-Mobile`, not `/cthulhuwebapp`.
 
 ## What it is, and what it is not

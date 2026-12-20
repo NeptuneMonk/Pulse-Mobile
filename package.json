@@ -7,6 +7,8 @@
   "description": "Encrypted peer-to-peer voice and video. Call setup is signaled through the Elektron mempool.",
   "dependencies": {
     "@bitcoin-js/tiny-secp256k1-asmjs": "2.2.4",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
     "@noble/hashes": "1.6.1",
     "@noble/secp256k1": "1.7.1",
     "bitcoinjs-lib": "7.0.1",

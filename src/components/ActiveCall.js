@@ -1173,7 +1173,7 @@ export default function ActiveCall({
                 <div key={i} className="w-2"
                   style={{
                     height: i < activeBars ? `${Math.max(4, (i + 1) / bars * 24)}px` : '4px',
-                    backgroundColor: i < activeBars ? '#9fef6a' : '#1a3a1a',
+                    backgroundColor: i < activeBars ? '#18F288' : '#2a2444',
                   }} />
               ))}
             </div>

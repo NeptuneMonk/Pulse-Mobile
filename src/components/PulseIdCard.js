@@ -48,7 +48,7 @@ export default function PulseIdCard({ identity }) {
     <div className="stack" data-testid="pulse-id-card">
       <p className="lede">This is how someone calls you. It is not a payment.</p>
       <div className="qr-plate">
-        <QRCodeSVG value={idText} size={200} bgColor="#050805" fgColor="#f0c14a" level="M" />
+        <QRCodeSVG value={idText} size={200} bgColor="#0B0B14" fgColor="#FF3DBD" level="M" />
       </div>
       <label className="lede" style={{ display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 48 }}>
         <input type="checkbox" checked={card.includePublic}

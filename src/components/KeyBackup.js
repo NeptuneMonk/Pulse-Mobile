@@ -74,7 +74,7 @@ export default function KeyBackup({ onImported }) {
         </button>
         {backup && (
           <div className="space-y-2">
-            <QRCodeSVG value={backup} size={180} bgColor="#070b07" fgColor="#f5b942" level="L" />
+            <QRCodeSVG value={backup} size={180} bgColor="#0B0B14" fgColor="#FF3DBD" level="L" />
             <p className="text-[8px] font-mono text-amber-700 break-all select-all">{backup}</p>
             <button type="button" onClick={() => downloadKeyBackup(backup)}
               className="min-h-[44px] px-3 rounded border border-amber-700/50 text-[10px] font-mono text-amber-200">

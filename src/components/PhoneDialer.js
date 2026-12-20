@@ -217,9 +217,9 @@ export default function PhoneDialer({
     <div className={frameClass} data-testid="phone-dialer-overlay">
       <div className={embedded ? 'flex flex-col h-full min-h-0' : 'relative w-full max-w-sm mx-4 overflow-hidden'}
            style={embedded ? undefined : {
-             background: '#0a1a0a',
-             border: '2px solid #1a3a1a',
-             boxShadow: '0 0 40px rgba(0,255,0,0.05), inset 0 0 60px rgba(0,0,0,0.5)',
+             background: '#0B0B14',
+             border: '2px solid #2a2444',
+             boxShadow: '0 0 40px rgba(106,0,255,0.12)',
            }}>
 
         {/* Header */}
@@ -232,7 +232,7 @@ export default function PhoneDialer({
             {/* Mic status */}
             <div className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-mono ${
               micAvailable === null ? 'text-amber-200' :
-              micAvailable ? 'text-green-200' : 'text-red-200'
+              micAvailable ? 'phone-live' : 'text-red-200'
             }`} data-testid="phone-mic-status">
               {micAvailable === null ? <FiMic size={10} className="animate-pulse" /> :
                micAvailable ? <FiMic size={10} /> : <FiMicOff size={10} />}
@@ -409,7 +409,7 @@ export default function PhoneDialer({
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   placeholder="SEARCH CONTACTS..."
-                  className="flex-1 bg-transparent text-[10px] font-mono text-green-400 placeholder-green-800/40 focus:outline-none"
+                  className="flex-1 bg-transparent text-base font-mono text-green-400 placeholder-green-800/40 focus:outline-none"
                   data-testid="phone-search-input"
                 />
               </div>

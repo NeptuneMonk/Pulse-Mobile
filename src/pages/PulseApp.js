@@ -24,6 +24,7 @@ import { unlockCallAudio } from '../phone/callTones';
 import CallDebugPanel from '../components/CallDebugPanel';
 import { getChainParams } from '../config/chain';
 import { APP_NAME } from '../config/brand';
+import PulseLogo from '../components/PulseLogo';
 import { getBalance } from '../signaling/chainExplorer';
 import { getBalanceForKey } from '../signaling/addressBalance';
 import {
@@ -495,7 +496,7 @@ export default function PulseApp() {
     return (
       <div className="phone-stage">
         <div className="phone-app">
-          <p className="phone-boot">Preparing this phone<span className="crt-cursor" aria-hidden="true">_</span></p>
+          <p className="phone-boot">Preparing this phone</p>
         </div>
       </div>
     );
@@ -526,7 +527,6 @@ export default function PulseApp() {
   return (
     <div className="phone-stage">
       <div className="phone-app" data-testid="phone-app">
-        <div className="crt-scan" aria-hidden="true" />
         {!online && <p className="phone-banner" role="status">You are offline.</p>}
 
         {activeCall ? (
@@ -575,7 +575,10 @@ export default function PulseApp() {
           <>
             <header className="phone-header">
               <div>
-                <p className="phone-brand">PULSE<span className="crt-cursor" aria-hidden="true">_</span></p>
+                <div className="phone-brand-row">
+                  <p className="phone-brand">PULSE</p>
+                  <PulseLogo size={22} />
+                </div>
                 <h1 className="phone-section">{section}</h1>
               </div>
             </header>
@@ -590,6 +593,9 @@ export default function PulseApp() {
                   {showAdvanced ? 'Hide advanced' : 'Advanced'}
                 </button>
               </div>
+              <p style={{ marginTop: 16 }}>
+                <a className="phone-about-link" href="#about">About Pulse Mobile</a>
+              </p>
               {showAdvanced && (
                 <div className="stack" style={{ marginTop: 16 }} data-testid="advanced-panel">
                   <SignalingKeyStatus identity={identity} onImported={(next) => { setIdentity(next); refreshLists(); }} />
@@ -612,7 +618,10 @@ export default function PulseApp() {
           <>
             <header className="phone-header">
               <div>
-                <p className="phone-brand">PULSE<span className="crt-cursor" aria-hidden="true">_</span></p>
+                <div className="phone-brand-row">
+                  <p className="phone-brand">PULSE</p>
+                  <PulseLogo size={22} />
+                </div>
                 <h1 className="phone-section">{section}</h1>
               </div>
               <SignalMeter identity={identity} />
@@ -756,6 +765,7 @@ export default function PulseApp() {
                   <button type="button" className="term-btn amber" data-testid="open-settings" onClick={() => setPanel('settings')}>
                     Settings
                   </button>
+                  <a className="phone-about-link" href="#about" data-testid="about-pulse">About Pulse Mobile</a>
                 </div>
               )}
             </main>
