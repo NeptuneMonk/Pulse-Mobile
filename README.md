@@ -152,13 +152,13 @@ REACT_APP_TURN_EXTRA=turn:relay.example:3478?transport=udp,turn:relay.example:34
 
 ## Signaling key
 
-Broadcasting a signal spends leptons on dust and miner fees. The app generates one key in the browser and stores the WIF in local storage. The screen shows that address, a fee balance read from the explorer, and a way to copy or import the key. That is the whole funding surface. There is no balance history, no send form, and no seed-phrase setup.
+Broadcasting a signal spends leptons on dust and miner fees. The app generates one key in the browser and stores the WIF in local storage. The Me tab shows the live Elek balance and a way to copy the funding address. Advanced still shows the same credit, the address, and a way to copy or import the key. That is the whole funding surface. There is no balance history, no send form, and no seed-phrase setup.
 
 Fund the address with Elektron (Elek) only. A new key has no coins until you send it some. Test calls need enough leptons for a few hundred dust outputs (a compressed audio SDP is a few hundred bytes, 20 bytes per output, 547 or 548 leptons each, plus the fee).
 
 The key is not encrypted at rest. Treat a raw WIF like a password. Losing the key means you cannot decrypt incoming signals to that identity, and any Elek on the address is stuck with it.
 
-The signaling panel can wrap the key in a passphrase (PBKDF2-SHA-256 and AES-GCM, 150,000 iterations) and give you the same text as a download and as a QR code. Restore that text with the passphrase on another browser. Whoever has the backup and the passphrase controls the key and its Elek. There is no recovery service. A wrong passphrase does not reveal the key.
+The Me tab and the Advanced signaling panel can wrap the key in a passphrase (PBKDF2-SHA-256 and AES-GCM, 150,000 iterations) and give you the same text as a download and as a QR code. Load that file with the passphrase on this phone or another browser. After a load, Me shows the restored Pulse ID and signal credit. Whoever has the backup and the passphrase controls the key and its Elek. There is no recovery service. A wrong passphrase does not reveal the key. The raw WIF stays in Advanced behind its existing reveal.
 
 ## Contacts and Pulse IDs
 
