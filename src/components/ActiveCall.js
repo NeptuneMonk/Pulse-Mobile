@@ -39,6 +39,7 @@ import {
   stopAllTones,
 } from '../phone/callTones';
 import { callStatusCopy } from '../phone/callStatus';
+import { attachRemoteHangupWatch } from '../phone/remoteHangup';
 
 /**
  * Stage 2 testing only. Elektron block gaps over the last 600 blocks were
@@ -258,6 +259,17 @@ export default function ActiveCall({
   const amStartedRef = useRef(false);
   const hangUpRef = useRef(() => {});
   const audioCtxRef = useRef(null);
+  const remoteHangupRef = useRef(null);
+
+  const startRemoteHangupWatch = (pc) => {
+    if (remoteHangupRef.current) remoteHangupRef.current.dispose();
+    remoteHangupRef.current = attachRemoteHangupWatch(pc, {
+      onHangup: (reason) => {
+        if (hungUpRef.current) return;
+        hangUpRef.current(reason);
+      },
+    });
+  };
 
   // Audible tone management based on call state
   useEffect(() => {
@@ -278,6 +290,7 @@ export default function ActiveCall({
 
   const finishIceFailure = (pc, startedAt) => {
     if (hungUpRef.current || iceFailedRef.current || !connectingRef.current) return;
+    if (wasConnectedRef.current) return;
     const ice = pc.iceConnectionState;
     const connection = pc.connectionState;
     if (ice !== 'failed' && connection !== 'failed') return;
@@ -300,6 +313,7 @@ export default function ActiveCall({
       const pc = pcRef.current;
       if (!pc || hungUpRef.current) return;
       const state = pc.connectionState;
+      remoteHangupRef.current?.considerNow();
       if (state === 'connected') {
         wasConnectedRef.current = true;
         reportedWaitRef.current = '';
@@ -311,11 +325,8 @@ export default function ActiveCall({
           }
           return 'connected';
         });
-      } else if (state === 'failed' && connectingRef.current) {
+      } else if (state === 'failed' && connectingRef.current && !wasConnectedRef.current) {
         finishIceFailure(pc);
-      } else if (state === 'failed' && wasConnectedRef.current) {
-        callLog('ICE', 'DIRECT LINK FAILED');
-        hangUpRef.current('ice-failed');
       } else if (state === 'failed' || state === 'disconnected') {
         // Before the answer is applied, a peer can report failed while the
         // signal is still in the mempool. That wait stays. After connecting
@@ -443,6 +454,7 @@ export default function ActiveCall({
   // Setup remote stream (audio + video)
   const setupRemoteStream = useCallback((pc) => {
     pc.ontrack = (event) => {
+      remoteHangupRef.current?.observeTrack(event.track);
       const stream = event.streams[0];
       if (!stream) return;
       callLog('INFO', `REMOTE TRACK: kind=${event.track.kind}`);
@@ -513,6 +525,7 @@ export default function ActiveCall({
       }
       pcRef.current = pc;
       localStreamRef.current = localStream;
+      startRemoteHangupWatch(pc);
       setupRemoteStream(pc);
       if (localStream.getVideoTracks().length) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
@@ -666,6 +679,7 @@ export default function ActiveCall({
         const s = pc.connectionState;
         callLog('ICE', `CONNECTION: ${s.toUpperCase()}`);
         if (s === 'connected') {
+          wasConnectedRef.current = true;
           setIceNote('');
           setCallState('connected');
           setConnectionRoute('direct');
@@ -676,6 +690,7 @@ export default function ActiveCall({
           stageLog('PEER_CONNECTION', { connection: s, elapsedMs: Date.now() - startedAt });
           if (s === 'failed') logIcePairs(pc, 'peer-connection-failed');
         }
+        remoteHangupRef.current?.considerNow();
       };
 
       let loggedChecking = false;
@@ -689,6 +704,7 @@ export default function ActiveCall({
         }
         if (ice === 'failed') finishIceFailure(pc, startedAt);
         else if (ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
+        remoteHangupRef.current?.considerNow();
       };
 
       const thisPC = pc;
@@ -782,6 +798,7 @@ export default function ActiveCall({
       }
       pcRef.current = pc;
       localStreamRef.current = localStream;
+      startRemoteHangupWatch(pc);
       setupRemoteStream(pc);
       if (localStream.getVideoTracks().length) attachLocalVideo(localStream);
       callLog('INFO', `MEDIA ACQUIRED — audio:${localStream.getAudioTracks().length} video:${localStream.getVideoTracks().length}`);
@@ -792,6 +809,7 @@ export default function ActiveCall({
         const s = pc.connectionState;
         callLog('ICE', `CONNECTION: ${s.toUpperCase()}`);
         if (s === 'connected') {
+          wasConnectedRef.current = true;
           setIceNote('');
           setCallState('connected');
           setConnectionRoute('direct');
@@ -802,6 +820,7 @@ export default function ActiveCall({
           stageLog('PEER_CONNECTION', { connection: s, elapsedMs: Date.now() - startedAt });
           if (s === 'failed') logIcePairs(pc, 'peer-connection-failed');
         }
+        remoteHangupRef.current?.considerNow();
       };
       pc.oniceconnectionstatechange = () => {
         const ice = pc.iceConnectionState;
@@ -813,6 +832,7 @@ export default function ActiveCall({
         }
         if (ice === 'failed') finishIceFailure(pc, startedAt);
         else if (ice === 'disconnected') logIcePairs(pc, `ice-${ice}`);
+        remoteHangupRef.current?.considerNow();
       };
 
       const answerSDP = await createAnswer(pc, offerSDP);
@@ -953,6 +973,10 @@ export default function ActiveCall({
     }
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     if (analyserRef.current?.ctx) analyserRef.current.ctx.close().catch(() => {});
+    if (remoteHangupRef.current) {
+      remoteHangupRef.current.dispose();
+      remoteHangupRef.current = null;
+    }
     cleanupCall(pcRef.current, localStreamRef.current);
     clearInterval(timerRef.current);
     // Exit fullscreen if active
