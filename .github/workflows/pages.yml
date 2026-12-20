@@ -5,8 +5,8 @@ name: Deploy Pulse Mobile to GitHub Pages
 # Copy the contents of this app directory to that repo root and this workflow
 # lands at .github/workflows/pages.yml.
 #
-# Published URL: https://neptunemonk.github.io/Pulse-Mobile/
-# Asset base path: /Pulse-Mobile  (matches package.json "homepage")
+# Published URL: https://pulsemobile.app/
+# Asset base path: /  (matches package.json "homepage" and public/CNAME)
 # Action majors are v5 so the workflow runs on Node 24. Node 20 actions are deprecated.
 # The app itself is built with Node 22.
 
@@ -41,7 +41,7 @@ jobs:
         run: npm run build
         env:
           CI: true
-          PUBLIC_URL: /Pulse-Mobile
+          PUBLIC_URL: /
           REACT_APP_MEMPOOL_API: ${{ vars.REACT_APP_MEMPOOL_API }}
           REACT_APP_MEMPOOL_WS: ${{ vars.REACT_APP_MEMPOOL_WS }}
           REACT_APP_TURN_URL: ${{ vars.REACT_APP_TURN_URL }}

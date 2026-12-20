@@ -1,8 +1,8 @@
 /**
  * Single-URL entry for GitHub Pages.
  *
- * Pages serves the CRA build at /Pulse-Mobile/ with no SPA rewrite, so the
- * landing page and the phone share that one path. Hash, query, stored
+ * Pages serves the CRA build at https://pulsemobile.app/ with no SPA rewrite, so
+ * the landing page and the phone share that one path. Hash, query, stored
  * identity, and PWA display mode decide which view mounts.
  */
 

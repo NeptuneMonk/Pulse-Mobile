@@ -22,9 +22,9 @@ export const APP_VIOLET = '#6A00FF';
 export const APP_MAGENTA = '#FF3DBD';
 export const APP_CYAN = '#00E5FF';
 export const GITHUB_URL = 'https://github.com/NeptuneMonk/Pulse-Mobile';
-export const PAGES_URL = 'https://neptunemonk.github.io/Pulse-Mobile/';
-/** GitHub Pages project path for NeptuneMonk/Pulse-Mobile. Case-sensitive. */
-export const PAGES_BASE_PATH = '/Pulse-Mobile';
+export const PAGES_URL = 'https://pulsemobile.app/';
+/** Custom domain serves the app at the site root. */
+export const PAGES_BASE_PATH = '/';
 
 export function appTitle() {
   return `${APP_NAME} — ${APP_TAGLINE}`;

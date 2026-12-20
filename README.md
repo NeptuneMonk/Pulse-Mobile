@@ -10,13 +10,13 @@ This repository is the app. It does not import the Cthulhu application. On [Nept
 
 `.github/workflows/pages.yml` builds this app on pushes to `main` and deploys to:
 
-https://neptunemonk.github.io/Pulse-Mobile/
+https://pulsemobile.app/
 
-The asset base path is `/Pulse-Mobile`, set by `package.json` `"homepage"` and `PUBLIC_URL` in the workflow. The repository name is case-sensitive in that URL. Enable GitHub Pages for the repository (source: GitHub Actions) before the first deploy.
+The asset base path is `/`, set by `package.json` `"homepage"` and `PUBLIC_URL` in the workflow. `public/CNAME` contains `pulsemobile.app` so GitHub Actions deployments keep the custom domain. Enable GitHub Pages for the repository (source: GitHub Actions) and point the custom domain at `pulsemobile.app` before the first deploy.
 
-GitHub Pages has no SPA rewrite, so `/Pulse-Mobile/` is the only entry URL. First-time web visitors see the landing page. The phone app opens immediately when a signaling key is already stored, when the URL is `#app` or includes `?relay=`, or when the installed PWA launches. Returning users can open the landing page again at `#about`.
+GitHub Pages has no SPA rewrite, so `https://pulsemobile.app/` is the only entry URL. First-time web visitors see the landing page. The phone app opens immediately when a signaling key is already stored, when the URL is `#app` or includes `?relay=`, or when the installed PWA launches. Returning users can open the landing page again at `#about`.
 
-The same tree is also kept under `beacon/` on `cthulhuwebapp` so the extraction stays next to the code it came from. That copy does not change the Cthulhu app. Pages for the product belongs on this repository, because the base path is `/Pulse-Mobile`, not `/cthulhuwebapp`.
+The same tree is also kept under `beacon/` on `cthulhuwebapp` so the extraction stays next to the code it came from. That copy does not change the Cthulhu app. Pages for the product belongs on this repository, because the site is published at `https://pulsemobile.app/`.
 
 ## What it is, and what it is not
 
@@ -191,7 +191,7 @@ Production build:
 npm run build
 ```
 
-`homepage` is `https://neptunemonk.github.io/Pulse-Mobile`, so the production bundle prefixes asset URLs with `/Pulse-Mobile`. Open `build/index.html` via that Pages site, or serve `build/` under a `/Pulse-Mobile/` path.
+`homepage` is `https://pulsemobile.app`, so the production bundle serves asset URLs from `/`. Open `build/index.html` via that custom domain, or serve `build/` at the site root.
 
 Copy `env.example` to `.env` to override the explorer or TURN servers. Restart the dev server after changing `REACT_APP_*` variables.
 
