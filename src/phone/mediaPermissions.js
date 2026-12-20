@@ -127,7 +127,73 @@ export async function requestUserMedia({
   }
 }
 
-export async function requestCallMedia({ video = false, onWaiting } = {}) {
+function liveTracks(stream, kind) {
+  if (!stream || typeof stream.getTracks !== 'function') return [];
+  return stream.getTracks().filter((track) => track.kind === kind && track.readyState !== 'ended');
+}
+
+function combineTracks(audioTracks, videoTracks) {
+  if (typeof MediaStream === 'function') {
+    return new MediaStream([...(audioTracks || []), ...(videoTracks || [])]);
+  }
+  return {
+    getTracks: () => [...(audioTracks || []), ...(videoTracks || [])],
+    getAudioTracks: () => [...(audioTracks || [])],
+    getVideoTracks: () => [...(videoTracks || [])],
+  };
+}
+
+/**
+ * Reuse a live call stream when glare yields an outbound attempt.
+ * Audio tracks stay running. Video follows `video`: keep, acquire, or stop.
+ */
+export async function reuseCallMedia(existingStream, { video = false, onWaiting } = {}) {
+  const audioTracks = liveTracks(existingStream, 'audio');
+  if (!audioTracks.length) return requestCallMedia({ video, onWaiting });
+
+  const videoTracks = liveTracks(existingStream, 'video');
+  if (!video) {
+    videoTracks.forEach((track) => {
+      try { track.stop(); } catch { /* already stopped */ }
+    });
+    const stream = existingStream.getVideoTracks?.().length
+      ? combineTracks(audioTracks, [])
+      : existingStream;
+    return { stream, video: false, fellBack: false, cameraError: null };
+  }
+  if (videoTracks.length) {
+    return { stream: existingStream, video: true, fellBack: false, cameraError: null };
+  }
+  if (typeof onWaiting === 'function') onWaiting({ step: 'camera' });
+  try {
+    const cameraStream = await requestUserMedia({
+      audio: false,
+      video: true,
+      facingMode: 'user',
+      videoConstraints: CALL_VIDEO_CONSTRAINTS,
+    });
+    return {
+      stream: combineTracks(audioTracks, cameraStream.getVideoTracks()),
+      video: true,
+      fellBack: false,
+      cameraError: null,
+    };
+  } catch (err) {
+    const cameraError = err?.code ? err : classifyMediaError(err, { video: true });
+    if (['denied', 'dismissed', 'not-found', 'in-use'].includes(cameraError.code)) {
+      return {
+        stream: combineTracks(audioTracks, []),
+        video: false,
+        fellBack: true,
+        cameraError,
+      };
+    }
+    throw cameraError;
+  }
+}
+
+export async function requestCallMedia({ video = false, onWaiting, existingStream = null } = {}) {
+  if (existingStream) return reuseCallMedia(existingStream, { video, onWaiting });
   if (typeof onWaiting === 'function') onWaiting({ step: 'microphone' });
   const audioStream = await requestUserMedia({ audio: true, video: false });
   if (!video) return { stream: audioStream, video: false, fellBack: false, cameraError: null };

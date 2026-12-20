@@ -58,8 +58,8 @@ function isOutboundTxid(txid) {
  * @param {object} options - { video: boolean }
  * @returns {{ pc: RTCPeerConnection, localStream: MediaStream }}
  */
-export async function createMediaConnection({ video = false, onWaiting } = {}) {
-  const media = await requestCallMedia({ video, onWaiting });
+export async function createMediaConnection({ video = false, onWaiting, existingStream = null } = {}) {
+  const media = await requestCallMedia({ video, onWaiting, existingStream });
   const search = typeof window === 'undefined' ? '' : window.location.search;
   const storage = typeof window === 'undefined' ? null : window.localStorage;
   syncRelayMode(search, storage);
@@ -867,13 +867,25 @@ export async function ringFundingUtxosForAnswer(signal, myAddress) {
 }
 
 /**
+ * Close a peer connection and leave local tracks running.
+ * Used when glare yields an outbound attempt and the answer reuses media.
+ */
+export function closePeerConnection(pc) {
+  if (!pc) return;
+  try {
+    pc.onconnectionstatechange = null;
+    pc.oniceconnectionstatechange = null;
+    pc.ontrack = null;
+  } catch { /* already closed */ }
+  try { pc.close(); } catch { /* already closed */ }
+}
+
+/**
  * Clean up a peer connection and all associated resources.
  */
 export function cleanupCall(pc, localStream) {
   if (localStream) {
     localStream.getTracks().forEach(t => t.stop());
   }
-  if (pc) {
-    pc.close();
-  }
+  closePeerConnection(pc);
 }
