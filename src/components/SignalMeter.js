@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getBalance } from '../signaling/chainExplorer';
+import { getBalanceForKey } from '../signaling/addressBalance';
 import { describeSignal } from '../phone/signalLevel';
 
 const HEIGHTS = [6, 10, 14];
@@ -15,8 +15,8 @@ export default function SignalMeter({ identity }) {
     (async () => {
       try {
         const [main, change] = await Promise.all([
-          getBalance(identity.address),
-          identity.changeAddress ? getBalance(identity.changeAddress) : Promise.resolve({ total: 0 }),
+          getBalanceForKey(identity.address),
+          identity.changeAddress ? getBalanceForKey(identity.changeAddress) : Promise.resolve({ total: 0 }),
         ]);
         if (!cancelled) setBalance((main.total || 0) + (change.total || 0));
       } catch (e) {

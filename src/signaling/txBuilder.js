@@ -24,6 +24,7 @@ import { explainBroadcastError } from './broadcastError';
 import { stageLog } from '../phone/callDebugLog';
 import { fetchUtxos } from './utxoFetch';
 import { getBitcoinjsNetwork } from '../config/chain';
+import { addressesFromPubkey } from './addressFormat';
 
 const ECPair = ECPairFactory(ecc);
 bitcoin.initEccLib(ecc);
@@ -104,6 +105,35 @@ export function getChangeAddress(wif, networkName = 'elektron') {
  */
 export { fetchUtxos };
 
+async function fetchOptionalUtxos(address, networkName) {
+  if (!address) return [];
+  try {
+    return await fetchUtxos(address, networkName);
+  } catch (err) {
+    stageLog('UTXO_FETCH', { address, status: 'error', error: err?.message || 'unknown', optional: true });
+    return [];
+  }
+}
+
+/** P2PKH lookup stays strict. The matching be1q lookup is fail-safe. */
+async function fetchForms(forms, networkName) {
+  const legacy = await fetchUtxos(forms.p2pkh, networkName);
+  const witness = await fetchOptionalUtxos(forms.p2wpkh, networkName);
+  return [...legacy, ...witness];
+}
+
+function dedupeUtxos(rows) {
+  const seen = new Set();
+  const out = [];
+  for (const row of rows) {
+    const id = `${row.txid}:${row.vout}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(row);
+  }
+  return out;
+}
+
 /**
  * Broadcast a signed raw transaction hex via the Smart Composite Explorer (no backend proxy).
  * Includes error classification for mempool rejection handling.
@@ -153,38 +183,49 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
 
   // Network-agnostic WIF parsing — works even if WIF is mainnet but target is testnet
   const keyPair = parseWIFForNetwork(wif, network);
-  const { address: senderAddress } = bitcoin.payments.p2pkh({ pubkey: keyPair.publicKey, network });
+  const mainForms = addressesFromPubkey(keyPair.publicKey, network);
+  const senderAddress = mainForms.p2pkh;
 
   // Derive deterministic change address (always recoverable from WIF)
   const changeKeyPair = deriveChangeKeyPair(keyPair, network);
-  const { address: changeAddress } = bitcoin.payments.p2pkh({ pubkey: changeKeyPair.publicKey, network });
+  const changeForms = addressesFromPubkey(changeKeyPair.publicKey, network);
+  const changeAddress = changeForms.p2pkh;
 
   // Derive royalties address (another potential source of funds)
   const royTag = Buffer.from('p2fk-royalties', 'utf-8');
   const roySeed = Buffer.concat([keyPair.privateKey, royTag]);
   const royPrivKey = Buffer.from(bitcoin.crypto.sha256(roySeed));
   const royKeyPair = ECPair.fromPrivateKey(royPrivKey, { network, compressed: true });
-  const { address: royaltiesAddress } = bitcoin.payments.p2pkh({ pubkey: royKeyPair.publicKey, network });
+  const royaltyForms = addressesFromPubkey(royKeyPair.publicKey, network);
+  const royaltiesAddress = royaltyForms.p2pkh;
 
-  // Fetch UTXOs from ALL known addresses (main, change, royalties)
+  // Fetch UTXOs from the generated P2PKH addresses and their be1q forms.
+  // A failed be1q lookup is treated as empty so a legacy-only explorer
+  // cannot block a call that the 1... coins can still pay.
   const [mainUtxos, changeUtxos, royaltyUtxos] = await Promise.all([
-    fetchUtxos(senderAddress, networkName),
-    fetchUtxos(changeAddress, networkName),
-    fetchUtxos(royaltiesAddress, networkName),
+    fetchForms(mainForms, networkName),
+    fetchForms(changeForms, networkName),
+    fetchForms(royaltyForms, networkName),
   ]);
 
   console.log(`[UTXO] main(${senderAddress}): ${mainUtxos.length}, change(${changeAddress}): ${changeUtxos.length}, royalty(${royaltiesAddress}): ${royaltyUtxos.length}`);
 
-  // Tag each UTXO with its source for correct signing
-  let allUtxos = [
+  // Tag each UTXO with its source for correct signing. The same key signs
+  // the P2PKH and P2WPKH forms.
+  let allUtxos = dedupeUtxos([
     ...mainUtxos.map(u => ({ ...u, source: 'main' })),
     ...changeUtxos.map(u => ({ ...u, source: 'change' })),
     ...royaltyUtxos.map(u => ({ ...u, source: 'royalty' })),
-  ];
+  ]);
   const blocked = new Set(excludeUtxoIds || []);
   for (const id of loadSpentOutpoints()) blocked.add(id);
+  const spendWatch = [
+    senderAddress, mainForms.p2wpkh,
+    changeAddress, changeForms.p2wpkh,
+    royaltiesAddress, royaltyForms.p2wpkh,
+  ].filter(Boolean);
   try {
-    const lists = await Promise.all([senderAddress, changeAddress, royaltiesAddress].map((address) => (
+    const lists = await Promise.all(spendWatch.map((address) => (
       getAddressTxs(address, { timeout: 8000 }).catch(() => [])
     )));
     const pending = pendingSpentIds(lists.flat());

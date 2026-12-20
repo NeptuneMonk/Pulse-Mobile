@@ -7,6 +7,7 @@
  * The scheme comes from src/config/brand.js so a rename stays one edit.
  */
 import { APP_ID_SCHEME } from '../config/brand';
+import { normalizeAddress } from '../signaling/addressFormat';
 
 const HEX_64 = /^[0-9a-fA-F]{64}$/;
 const NAME_KEY = 'pulse_display_name';
@@ -63,6 +64,7 @@ export function encodePulseId({ address, pkx, pky, name, handle, note, emoji, in
 }
 
 const ADDRESS_TEXT = /^[1-9A-HJ-NP-Za-km-z]{26,62}$/;
+const BECH32_TEXT = /^be1[02-9ac-hj-np-z]{6,87}$/i;
 
 /**
  * The card encodes pulse://id?a=&x=&y=. A scan may also hand back that same
@@ -121,7 +123,7 @@ export function pulseIdFailure(text) {
   const raw = unwrapPulseIdText(text);
   if (!raw) return 'empty';
   if (decodePulseId(raw)) return null;
-  if (ADDRESS_TEXT.test(raw)) return 'address-only';
+  if (ADDRESS_TEXT.test(raw) || BECH32_TEXT.test(raw)) return 'address-only';
   try {
     const url = new URL(raw);
     if (url.protocol === `${APP_ID_SCHEME}:`) {
@@ -148,7 +150,7 @@ export function pulseIdFailureMessage(reason) {
 }
 
 function normalize(address, pkx, pky, name, handle, note, emoji) {
-  const a = (address || '').trim();
+  const a = normalizeAddress(address);
   const x = (pkx || '').trim().toLowerCase();
   const y = (pky || '').trim().toLowerCase();
   if (!a || !HEX_64.test(x) || !HEX_64.test(y)) return null;

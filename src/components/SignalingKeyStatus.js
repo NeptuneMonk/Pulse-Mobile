@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { getBalance } from '../signaling/chainExplorer';
+import { getBalanceForKey } from '../signaling/addressBalance';
 import { explorerAddressUrl, formatLeptons, getChainParams } from '../config/chain';
 import { exportWif, importIdentity } from '../storage/keys';
 import { signalEstimates } from '../phone/signalLevel';
@@ -19,8 +19,8 @@ export default function SignalingKeyStatus({ identity, onImported }) {
     (async () => {
       try {
         const [main, change] = await Promise.all([
-          getBalance(identity.address),
-          identity.changeAddress ? getBalance(identity.changeAddress) : Promise.resolve({ total: 0 }),
+          getBalanceForKey(identity.address),
+          identity.changeAddress ? getBalanceForKey(identity.changeAddress) : Promise.resolve({ total: 0 }),
         ]);
         if (!cancelled) setBalance((main.total || 0) + (change.total || 0));
       } catch (e) {

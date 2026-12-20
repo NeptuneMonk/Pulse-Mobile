@@ -34,4 +34,15 @@ module.exports = {
       return webpackConfig;
     },
   },
+  // bitcoinjs-lib's CJS build requires valibot's ESM file. Jest leaves
+  // node_modules untransformed unless the package is named here.
+  jest: {
+    configure: (jestConfig) => {
+      jestConfig.transformIgnorePatterns = [
+        '[/\\\\]node_modules[/\\\\](?!.*(bitcoinjs-lib|valibot|uint8array-tools)[/\\\\]).+\\.(js|jsx|mjs|cjs|ts|tsx)$',
+        '^.+\\.module\\.(css|sass|scss)$',
+      ];
+      return jestConfig;
+    },
+  },
 };

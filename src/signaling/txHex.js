@@ -9,7 +9,9 @@
  * signaling-address and change-address input check, the input address is
  * derived from the scriptSig: a P2PKH scriptSig is a signature push followed
  * by a pubkey push, and the address is hash160(pubkey) with version byte 0.
- * If the scriptSig has no pubkey, prevout.scriptpubkey_address is omitted
+ * A P2WPKH input has an empty scriptSig; the compressed pubkey is
+ * witness[1], and the address is the be1q form of hash160(pubkey).
+ * If neither script yields a pubkey, prevout.scriptpubkey_address is omitted
  * and only the outbound-txid check can classify the spend as ours.
  */
 import * as bitcoin from 'bitcoinjs-lib';
@@ -31,6 +33,21 @@ function isPubkey(chunk) {
   if (buf.length === 33 && (buf[0] === 0x02 || buf[0] === 0x03)) return true;
   if (buf.length === 65 && buf[0] === 0x04) return true;
   return false;
+}
+
+/**
+ * P2WPKH address from a witness stack. Native segwit spends put the
+ * signature in witness[0] and the compressed pubkey in witness[1].
+ */
+export function p2wpkhAddressFromWitness(witness, network = getBitcoinjsNetwork()) {
+  if (!Array.isArray(witness) || witness.length < 2) return null;
+  const pub = asBuffer(witness[1]);
+  if (!pub || pub.length !== 33 || (pub[0] !== 0x02 && pub[0] !== 0x03)) return null;
+  try {
+    return bitcoin.payments.p2wpkh({ pubkey: Buffer.from(pub), network }).address || null;
+  } catch {
+    return null;
+  }
 }
 
 /** P2PKH address from a scriptSig pubkey, or null when the script has none. */
@@ -88,7 +105,8 @@ export function txFromHex(hex, requestedTxid = null) {
   const vin = tx.ins.map((input) => {
     const hash = asBuffer(input.hash) || Buffer.alloc(32);
     const script = asBuffer(input.script) || Buffer.alloc(0);
-    const address = p2pkhAddressFromScriptSig(script, network);
+    const address = p2pkhAddressFromScriptSig(script, network)
+      || (script.length === 0 ? p2wpkhAddressFromWitness(input.witness, network) : null);
     return {
       txid: Buffer.from(hash).reverse().toString('hex'),
       vout: input.index,

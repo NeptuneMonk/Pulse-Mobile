@@ -60,3 +60,10 @@ test('the JSON form still decodes', () => {
   const json = JSON.stringify({ a: address, x: pkx, y: pky, n: 'Ada' });
   expect(decodePulseId(json)).toMatchObject({ address, pkx, pky, name: 'Ada' });
 });
+
+test('a be1q Pulse ID is accepted and stored in lowercase', () => {
+  const be1 = 'be1q0xcqpzrky6eff2g52qdye53xkk9jxkvr6p27vz';
+  const id = encodePulseId({ address: be1.toUpperCase(), pkx, pky });
+  expect(decodePulseId(id)).toMatchObject({ address: be1, pkx, pky });
+  expect(pulseIdFailure(be1.toUpperCase())).toBe('address-only');
+});
