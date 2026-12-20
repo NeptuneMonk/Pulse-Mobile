@@ -25,6 +25,13 @@ import { stageLog } from '../phone/callDebugLog';
 import { fetchUtxos } from './utxoFetch';
 import { getBitcoinjsNetwork } from '../config/chain';
 import { addressesFromPubkey } from './addressFormat';
+import { readAddressForm } from '../storage/addressForm';
+
+/** Published form of one key. Uncompressed keys have no be1q address. */
+export function addressForForm(forms, form = readAddressForm()) {
+  if (form === 'bech32' && forms?.p2wpkh) return forms.p2wpkh;
+  return forms?.p2pkh || null;
+}
 
 const ECPair = ECPairFactory(ecc);
 bitcoin.initEccLib(ecc);
@@ -60,11 +67,11 @@ function deriveChangeKeyPair(keyPair, network) {
 /**
  * Derive the primary address from a WIF key (client-side, no backend needed).
  */
-export function getAddressFromWIF(wif, networkName = 'elektron') {
+export function getAddressFromWIF(wif, networkName = 'elektron', form = readAddressForm()) {
   void networkName;
   const network = getBitcoinjsNetwork();
   const keyPair = parseWIFForNetwork(wif, network);
-  return bitcoin.payments.p2pkh({ pubkey: keyPair.publicKey, network }).address;
+  return addressForForm(addressesFromPubkey(keyPair.publicKey, network), form);
 }
 
 /**
@@ -76,8 +83,9 @@ export function generateNewWallet(networkName = 'elektron') {
   const network = getBitcoinjsNetwork();
   const keyPair = ECPair.makeRandom({ network });
   const wif = keyPair.toWIF();
-  const address = bitcoin.payments.p2pkh({ pubkey: keyPair.publicKey, network }).address;
-  return { wif, address };
+  const forms = addressesFromPubkey(keyPair.publicKey, network);
+  const address = addressForForm(forms, 'bech32');
+  return { wif, address, form: 'bech32' };
 }
 
 
@@ -90,10 +98,11 @@ export function getChangeAddress(wif, networkName = 'elektron') {
   void networkName;
   const network = getBitcoinjsNetwork();
   const keyPair = parseWIFForNetwork(wif, network);
-  const mainAddr = bitcoin.payments.p2pkh({ pubkey: keyPair.publicKey, network }).address;
+  const form = readAddressForm();
+  const mainAddr = addressForForm(addressesFromPubkey(keyPair.publicKey, network), form);
   const changeKP = deriveChangeKeyPair(keyPair, network);
-  const changeAddr = bitcoin.payments.p2pkh({ pubkey: changeKP.publicKey, network }).address;
-  // Persist for balance lookups without WIF
+  const changeAddr = addressForForm(addressesFromPubkey(changeKP.publicKey, network), form);
+  // Persist for balance lookups without WIF. The key stays the published main address.
   try { localStorage.setItem(`pulse_change_${mainAddr}`, changeAddr); } catch {}
   return changeAddr;
 }
@@ -184,12 +193,13 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
   // Network-agnostic WIF parsing — works even if WIF is mainnet but target is testnet
   const keyPair = parseWIFForNetwork(wif, network);
   const mainForms = addressesFromPubkey(keyPair.publicKey, network);
-  const senderAddress = mainForms.p2pkh;
+  const addressForm = readAddressForm();
+  const senderAddress = addressForForm(mainForms, addressForm);
 
   // Derive deterministic change address (always recoverable from WIF)
   const changeKeyPair = deriveChangeKeyPair(keyPair, network);
   const changeForms = addressesFromPubkey(changeKeyPair.publicKey, network);
-  const changeAddress = changeForms.p2pkh;
+  const changeAddress = addressForForm(changeForms, addressForm);
 
   // Derive royalties address (another potential source of funds)
   const royTag = Buffer.from('p2fk-royalties', 'utf-8');

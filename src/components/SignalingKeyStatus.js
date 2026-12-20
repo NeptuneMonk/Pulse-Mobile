@@ -57,7 +57,7 @@ export default function SignalingKeyStatus({ identity, onImported }) {
       <h2 className="phone-section" style={{ fontSize: 16 }}>Signal credit</h2>
       <p className="lede">
         This address pays the Elektron coins that carry a call signal across the Elektron network.
-        It is not a wallet. Do not send Bitcoin here. The address uses the same version byte as Bitcoin, but the coins must be Elektron.
+        It is not a wallet. Do not send Bitcoin here. The address starts with 1 or be1q, and the coins must be Elektron.
       </p>
       <p className="lede">
         Who you call, which direction the call went, and when it happened can be read by anyone watching the network.

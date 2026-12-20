@@ -1,9 +1,9 @@
 /**
  * Elektron signaling addresses.
  *
- * Pulse still generates legacy P2PKH (`1...`). The same hash160 also has a
- * witness v0 P2WPKH form (`be1q...`, hrp `be`). These helpers treat those
- * two strings as one key. They do not change which address a new wallet gets.
+ * A brand-new identity publishes witness v0 P2WPKH (`be1q...`, hrp `be`).
+ * An identity created before that switch stays on legacy P2PKH (`1...`).
+ * These helpers treat those two strings as one key.
  */
 import { Buffer } from 'buffer';
 import * as bitcoin from 'bitcoinjs-lib';
