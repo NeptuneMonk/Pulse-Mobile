@@ -571,6 +571,13 @@ button, input, textarea {
   padding: 10px;
   border: 1px solid #8a6a20;
   width: fit-content;
+  max-width: 100%;
+}
+
+.qr-plate svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
 }
 
 .back-link {

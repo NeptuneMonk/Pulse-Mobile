@@ -365,7 +365,7 @@ export default function PulseApp() {
       toast.error(pulseIdFailureMessage(pulseIdFailure(text)));
       return;
     }
-    if (parsed.address === identity.address) {
+    if (parsed.address === identity.address || sameAddressKey(parsed.address, identity.address)) {
       toast.error('That ID is this device');
       return;
     }
@@ -486,7 +486,7 @@ export default function PulseApp() {
                     <summary>Enter an address and key by hand</summary>
                     <form onSubmit={submitContact} className="stack" data-testid="add-contact" style={{ marginTop: 8 }}>
                       <input placeholder="Name" aria-label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-                      <input placeholder="Signaling address" aria-label="Signaling address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+                      <input placeholder="Signaling address, 1... or be1q..." aria-label="Signaling address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
                       <input placeholder="Encryption PKX (hex)" aria-label="Encryption PKX" value={form.pkx} onChange={(e) => setForm({ ...form, pkx: e.target.value })} />
                       <input placeholder="Encryption PKY (hex)" aria-label="Encryption PKY" value={form.pky} onChange={(e) => setForm({ ...form, pky: e.target.value })} />
                       <button type="submit" className="term-btn">Save contact</button>
