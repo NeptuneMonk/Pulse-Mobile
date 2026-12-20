@@ -66,7 +66,7 @@ export default function SignalingKeyStatus({ identity, onImported }) {
       <p className="lede">
         While this phone checks for calls, the public explorer sees this address and this device&apos;s network address. The reply is not re-checked.
       </p>
-      <p className="lede" data-testid="signaling-address" style={{ wordBreak: 'break-all', color: '#f0c14a' }}>
+      <p className="lede" data-testid="signaling-address" style={{ wordBreak: 'break-all', color: '#FF3DBD' }}>
         {identity.address}
       </p>
       <button type="button" className="term-btn" onClick={() => copy(identity.address, 'Address')}>
