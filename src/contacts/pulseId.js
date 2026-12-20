@@ -19,20 +19,23 @@ export function loadPublicCard() {
     return {
       name: saved.name || loadDisplayName(),
       handle: saved.handle || '',
-      note: saved.note || '',
+      note: saved.note || saved.bio || '',
+      bio: saved.bio || saved.note || '',
       emoji: saved.emoji || '',
       includePublic: !!saved.includePublic,
     };
   } catch {
-    return { name: loadDisplayName(), handle: '', note: '', emoji: '', includePublic: false };
+    return { name: loadDisplayName(), handle: '', note: '', bio: '', emoji: '', includePublic: false };
   }
 }
 
 export function savePublicCard(card) {
+  const bio = (card.bio || card.note || '').trim().slice(0, 120);
   const next = {
     name: (card.name || '').trim().slice(0, 40),
     handle: (card.handle || '').trim().slice(0, 24),
-    note: (card.note || '').trim().slice(0, 80),
+    note: bio,
+    bio,
     emoji: (card.emoji || '').trim().slice(0, 8),
     includePublic: !!card.includePublic,
   };
@@ -209,6 +212,14 @@ function addressFromCandidate(value) {
 export function parseShortPulseId(text) {
   const raw = String(text ?? '').replace(/^\uFEFF/, '').trim();
   if (!raw) return null;
+
+  const hashOnly = raw.match(/^#?add=([^&\s]+)/i);
+  if (hashOnly) {
+    let candidate = hashOnly[1];
+    try { candidate = decodeURIComponent(candidate); } catch { /* keep raw */ }
+    const address = addressFromCandidate(candidate);
+    if (address) return { address, kind: 'short', form: 'hash' };
+  }
 
   const bare = addressFromCandidate(raw);
   if (bare) return { address: bare, kind: 'short', form: 'bare' };

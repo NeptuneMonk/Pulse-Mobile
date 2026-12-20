@@ -689,6 +689,106 @@ button, input, textarea {
   line-height: 1.4;
 }
 
+.profile-card-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.profile-avatar {
+  flex: 0 0 52px;
+  width: 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 61, 189, 0.45);
+  background: #10101a;
+  font-size: 24px;
+  color: var(--phosphor);
+}
+
+.profile-card-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--phosphor);
+}
+
+.profile-edit-sheet,
+.add-contact-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #10101a;
+}
+
+.status-pill,
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 28px;
+  margin: 6px 0 0;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--phosphor-dim);
+  background: transparent;
+}
+
+.status-pill.is-published,
+.status-pill.is-pending {
+  color: #18F288;
+  border-color: rgba(24, 242, 136, 0.55);
+}
+
+.status-pill.is-unsaved {
+  color: var(--amber);
+  border-color: rgba(255, 61, 189, 0.55);
+}
+
+.sync-pill {
+  min-height: 36px;
+  cursor: pointer;
+  color: var(--amber);
+  border-color: rgba(255, 61, 189, 0.45);
+}
+
+.pulse-short-id {
+  color: var(--amber);
+  word-break: break-all;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 14px;
+}
+
+.backup-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.backup-row-title {
+  margin: 0;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--phosphor);
+}
+
 .phone-app input[type="file"] {
   width: 100%;
   min-height: 48px;

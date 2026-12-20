@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { requestUserMedia, stopMediaStream, permissionMessage } from '../phone/mediaPermissions';
 import { stageLog } from '../phone/callDebugLog';
-import { decodePulseId, pulseIdFailure, pulseIdFailureMessage } from '../contacts/pulseId';
+import { parsePulseIdInput, pulseIdFailure, pulseIdFailureMessage } from '../contacts/pulseId';
 
 const SCAN_INTERVAL_MS = 200;
 const PREFIX_LEN = 12;
@@ -147,7 +147,7 @@ export default function QrScanner({ onResult, onClose }) {
               lastText = text;
               const prefix = scanPrefix(text);
               stageLog('QR_DECODED', { length: text.length, prefix, via });
-              const parsed = decodePulseId(text);
+              const parsed = parsePulseIdInput(text);
               if (!parsed) {
                 const reason = pulseIdFailure(text);
                 stageLog('QR_PARSE_FAILED', { reason, length: text.length, prefix });
