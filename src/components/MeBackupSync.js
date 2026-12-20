@@ -6,6 +6,7 @@ import {
   loadLastPublished,
   profilePublishStatus,
 } from '../storage/profileState';
+import ExplorerTxLink from './ExplorerTxLink';
 
 export default function MeBackupSync({
   contacts,
@@ -53,8 +54,24 @@ export default function MeBackupSync({
 
       <div className="backup-row" data-testid="onchain-sync-row">
         <h3 className="backup-row-title">On-chain Sync</h3>
-        <p className="lede" data-testid="sync-profile-status">Profile · {profileStatus.label}</p>
-        <p className="lede" data-testid="sync-contacts-status">Contacts · {contactStatus.label}</p>
+        <p className="lede" data-testid="sync-profile-status">
+          Profile · {published?.txid && (profileStatus.kind === 'pending' || profileStatus.kind === 'published') ? (
+            <ExplorerTxLink txid={published.txid} className="explorer-status-link" testId="sync-profile-status-link">
+              {profileStatus.label}
+            </ExplorerTxLink>
+          ) : profileStatus.label}
+        </p>
+        <p className="lede" data-testid="sync-contacts-status">
+          Contacts · {(backupMeta || loadLastContactsBackup())?.txid ? (
+            <ExplorerTxLink
+              txid={(backupMeta || loadLastContactsBackup()).txid}
+              className="explorer-status-link"
+              testId="sync-contacts-status-link"
+            >
+              {contactStatus.label}
+            </ExplorerTxLink>
+          ) : contactStatus.label}
+        </p>
         {pruneReminder?.showCountdown ? (
           <div
             className={`prune-countdown is-${pruneReminder.stage}`}

@@ -43,6 +43,14 @@ test('publish status is device only, unsaved, or published days ago', () => {
   });
   saveProfileDraft({ name: 'Ada', handle: '', bio: '', emoji: '' }, { dirty: false, seq: 1 });
   expect(profilePublishStatus().label).toBe('Published · 2d ago');
+  saveLastPublished({
+    txid: 'ab'.repeat(32),
+    seq: 1,
+    publishedAtMs: Date.now(),
+    publishedBlockHeight: 11,
+    snapshot: { name: 'Ada', handle: '', bio: '', emoji: '' },
+  });
+  expect(profilePublishStatus().label).toBe('Published · just now');
   saveProfileDraft({ name: 'Ada Lovelace', handle: '', bio: '', emoji: '' }, { dirty: true, seq: 1 });
   expect(profilePublishStatus().label).toBe('Unsaved changes');
 });

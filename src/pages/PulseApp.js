@@ -30,6 +30,11 @@ import {
 } from '../storage/profileState';
 import { fetchTipHeight } from '../protocol/tipHeight';
 import {
+  CONFIRM_POLL_MS,
+  confirmPendingPublishes,
+  publishNeedsConfirmation,
+} from '../phone/confirmPublish';
+import {
   computeRepublishReminder,
   reminderCallBusy,
   snoozeUntilFromStatus,
@@ -798,6 +803,38 @@ export default function PulseApp() {
       clearInterval(clockTimer);
     };
   }, []);
+
+  useEffect(() => {
+    if (!identity) return undefined;
+    let cancelled = false;
+    let timer = null;
+    const tick = async () => {
+      const published = loadLastPublished();
+      const backup = loadLastContactsBackup();
+      if (!publishNeedsConfirmation(published) && !publishNeedsConfirmation(backup)) return;
+      try {
+        const result = await confirmPendingPublishes({ identity });
+        if (!cancelled && result.changed) {
+          setPublishedMeta(result.profile);
+          setBackupMeta(result.backup);
+          setReminderNowMs(Date.now());
+        }
+      } catch {
+        /* stay pending until the next poll */
+      }
+      if (
+        !cancelled
+        && (publishNeedsConfirmation(loadLastPublished()) || publishNeedsConfirmation(loadLastContactsBackup()))
+      ) {
+        timer = setTimeout(tick, CONFIRM_POLL_MS);
+      }
+    };
+    tick();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [identity, publishedMeta?.txid, publishedMeta?.pending, publishedMeta?.publishedBlockHeight, backupMeta?.txid, backupMeta?.pending, backupMeta?.publishedBlockHeight]);
 
   const republishNow = async () => {
     const balance = await refreshCredit();

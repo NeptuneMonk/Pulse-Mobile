@@ -66,6 +66,14 @@ jest.mock('../protocol/tipHeight', () => ({
   fetchTipHeight: jest.fn(async () => null),
 }));
 
+jest.mock('../phone/confirmPublish', () => {
+  const actual = jest.requireActual('../phone/confirmPublish');
+  return {
+    ...actual,
+    confirmPendingPublishes: jest.fn(async () => ({ changed: false })),
+  };
+});
+
 jest.mock('../phone/chainPublish', () => {
   const actual = jest.requireActual('../phone/chainPublish');
   return {

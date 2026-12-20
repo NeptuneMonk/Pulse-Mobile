@@ -59,6 +59,14 @@ jest.mock('../protocol/tipHeight', () => ({
   fetchTipHeight: jest.fn(async () => null),
 }));
 
+jest.mock('../phone/confirmPublish', () => {
+  const actual = jest.requireActual('../phone/confirmPublish');
+  return {
+    ...actual,
+    confirmPendingPublishes: jest.fn(async () => ({ changed: false })),
+  };
+});
+
 jest.mock('../storage/keys', () => ({
   loadOrCreateIdentity: jest.fn(),
   importIdentity: jest.fn(),

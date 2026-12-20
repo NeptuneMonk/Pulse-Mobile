@@ -853,6 +853,16 @@ button, input, textarea {
   border-color: rgba(255, 61, 189, 0.55);
 }
 
+a.status-pill,
+.explorer-status-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.explorer-status-link {
+  color: var(--live);
+}
+
 .sync-pill {
   min-height: 36px;
   cursor: pointer;

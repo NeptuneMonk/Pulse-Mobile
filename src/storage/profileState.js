@@ -216,10 +216,12 @@ export function profilePublishStatus({ draft = loadProfileDraft(), published = l
     return { kind: 'unsaved', label: 'Unsaved changes' };
   }
   const days = daysAgo(published.publishedAtMs, nowMs);
+  const ageLabel = days === 0 ? 'just now' : `${days}d ago`;
   return {
     kind: published.pending ? 'pending' : 'published',
-    label: published.pending ? 'Published · pending' : `Published · ${days}d ago`,
+    label: published.pending ? 'Published · pending' : `Published · ${ageLabel}`,
     days,
+    txid: published.txid,
   };
 }
 
@@ -245,11 +247,13 @@ export function contactsBackupStatus({
     };
   }
   const days = daysAgo(backup.publishedAtMs, nowMs);
+  const ageLabel = backup.pending ? 'pending' : (days === 0 ? 'just now' : `${days}d ago`);
   return {
     kind: backup.pending ? 'pending' : 'backed-up',
     unsavedCount: 0,
-    label: `${backup.contactCount || count} backed up · encrypted · ${days}d ago`,
+    label: `${backup.contactCount || count} backed up · encrypted · ${ageLabel}`,
     days,
+    txid: backup.txid,
   };
 }
 
