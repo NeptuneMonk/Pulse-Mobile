@@ -62,6 +62,10 @@ jest.mock('../protocol/profileScan', () => ({
   scanLatestBackup: jest.fn(async () => ({ status: 'not_found', record: null })),
 }));
 
+jest.mock('../protocol/tipHeight', () => ({
+  fetchTipHeight: jest.fn(async () => null),
+}));
+
 jest.mock('../contacts/lookup', () => {
   const actual = jest.requireActual('../contacts/lookup');
   return {

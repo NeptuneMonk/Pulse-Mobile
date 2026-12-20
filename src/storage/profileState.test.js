@@ -7,9 +7,12 @@ import {
   profilePublishStatus,
   publishedMetaFromScan,
   sanitizeProfileFields,
+  clearRepublishSnooze,
+  loadRepublishSnoozeUntilMs,
   saveLastContactsBackup,
   saveLastPublished,
   saveProfileDraft,
+  saveRepublishSnoozeUntilMs,
 } from './profileState';
 
 beforeEach(() => {
@@ -76,4 +79,12 @@ test('contacts backup status reports unsaved rows from the local fingerprint', (
     fingerprint: contactsFingerprint(contacts),
   });
   expect(contactsBackupStatus({ contacts }).label).toMatch(/1 backed up · encrypted/);
+});
+
+test('re-publish snooze persists in localStorage until it is cleared', () => {
+  expect(loadRepublishSnoozeUntilMs()).toBe(0);
+  saveRepublishSnoozeUntilMs(1_800_000_000_000);
+  expect(loadRepublishSnoozeUntilMs()).toBe(1_800_000_000_000);
+  clearRepublishSnooze();
+  expect(loadRepublishSnoozeUntilMs()).toBe(0);
 });

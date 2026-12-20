@@ -12,6 +12,7 @@ import { PROFILE_BIO_MAX, PROFILE_EMOJI_MAX, PROFILE_HANDLE_MAX, PROFILE_NAME_MA
 const PROFILE_KEY = 'pulse_profile_state';
 const PUBLISH_KEY = 'pulse_last_published';
 const BACKUP_KEY = 'pulse_last_contacts_backup';
+const SNOOZE_KEY = 'pulse_republish_snooze_until';
 const REMOTE_URL = /^https?:\/\//i;
 
 function clip(value, max) {
@@ -258,4 +259,27 @@ export function nextProfileSeq(published = loadLastPublished(), draft = loadProf
 
 export function nextBackupSeq(backup = loadLastContactsBackup()) {
   return (Number(backup?.seq) || 0) + 1;
+}
+
+export function loadRepublishSnoozeUntilMs() {
+  try {
+    const raw = localStorage.getItem(SNOOZE_KEY);
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveRepublishSnoozeUntilMs(untilMs) {
+  const value = Number(untilMs) || 0;
+  try {
+    if (value > 0) localStorage.setItem(SNOOZE_KEY, String(value));
+    else localStorage.removeItem(SNOOZE_KEY);
+  } catch { /* ignore */ }
+  return value > 0 ? value : 0;
+}
+
+export function clearRepublishSnooze() {
+  return saveRepublishSnoozeUntilMs(0);
 }
