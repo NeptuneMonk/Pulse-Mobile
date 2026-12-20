@@ -6,7 +6,7 @@
  *
  * The scheme comes from src/config/brand.js so a rename stays one edit.
  */
-import { APP_ID_SCHEME } from '../config/brand';
+import { APP_ID_SCHEME, PAGES_URL } from '../config/brand';
 import { normalizeAddress } from '../signaling/addressFormat';
 
 const HEX_64 = /^[0-9a-fA-F]{64}$/;
@@ -163,4 +163,111 @@ function normalize(address, pkx, pky, name, handle, note, emoji) {
     note: (note || '').trim().slice(0, 80),
     emoji: (emoji || '').trim().slice(0, 8),
   };
+}
+
+const HEX_66 = /^[0-9a-fA-F]{66}$/;
+
+function pagesOrigin() {
+  try {
+    return new URL(PAGES_URL).origin;
+  } catch {
+    return 'https://pulsemobile.app';
+  }
+}
+
+function looksLikeAddress(value) {
+  const raw = String(value || '').trim();
+  return ADDRESS_TEXT.test(raw) || BECH32_TEXT.test(raw);
+}
+
+/** Bare Elektron address, the short Pulse ID. */
+export function formatShortPulseId(address) {
+  const normalized = normalizeAddress(address);
+  return looksLikeAddress(normalized) ? normalized : '';
+}
+
+export function formatPulseColonId(address) {
+  const shortId = formatShortPulseId(address);
+  return shortId ? `pulse:${shortId}` : '';
+}
+
+export function formatPulseAddLink(address) {
+  const shortId = formatShortPulseId(address);
+  if (!shortId) return '';
+  return `${pagesOrigin()}/#add=${encodeURIComponent(shortId)}`;
+}
+
+function addressFromCandidate(value) {
+  const normalized = normalizeAddress(value);
+  return looksLikeAddress(normalized) ? normalized : null;
+}
+
+/**
+ * Parse a short Pulse ID: bare address, pulse:<address>, or
+ * https://pulsemobile.app/#add=<address>. Does not change decodePulseId.
+ */
+export function parseShortPulseId(text) {
+  const raw = String(text ?? '').replace(/^\uFEFF/, '').trim();
+  if (!raw) return null;
+
+  const bare = addressFromCandidate(raw);
+  if (bare) return { address: bare, kind: 'short', form: 'bare' };
+
+  const colon = raw.match(/^pulse:([^/?#\s]+)$/i);
+  if (colon) {
+    const address = addressFromCandidate(colon[1]);
+    if (address) return { address, kind: 'short', form: 'pulse' };
+  }
+
+  try {
+    const url = new URL(raw);
+    if (url.origin === pagesOrigin() || /(^|\.)pulsemobile\.app$/i.test(url.hostname)) {
+      const hash = String(url.hash || '').replace(/^#/, '');
+      const params = new URLSearchParams(hash.startsWith('add=') || hash.includes('add=') ? hash : url.search.replace(/^\?/, ''));
+      const fromHash = hash.match(/(?:^|&)add=([^&]+)/);
+      const candidate = fromHash ? decodeURIComponent(fromHash[1]) : (params.get('add') || url.searchParams.get('add'));
+      const address = addressFromCandidate(candidate);
+      if (address) return { address, kind: 'short', form: 'url' };
+    }
+  } catch {
+    /* not a URL */
+  }
+  return null;
+}
+
+function parseAddressPubkey(text) {
+  const raw = String(text || '').trim();
+  if (!raw.includes('|')) return null;
+  const parts = raw.split('|').map((part) => part.trim());
+  if (parts.length < 2) return null;
+  const address = addressFromCandidate(parts[0]);
+  if (!address) return null;
+  if (parts.length >= 3 && HEX_64.test(parts[1]) && HEX_64.test(parts[2])) {
+    return {
+      address,
+      pkx: parts[1].toLowerCase(),
+      pky: parts[2].toLowerCase(),
+      kind: 'legacy-pipe',
+    };
+  }
+  if (HEX_66.test(parts[1])) {
+    return {
+      address,
+      pubkey: parts[1].toLowerCase(),
+      kind: 'legacy-pipe',
+    };
+  }
+  return null;
+}
+
+/**
+ * Parse any Pulse identity text: legacy pulse://id, address|pubkey,
+ * and the short address forms. decodePulseId stays the card decoder.
+ */
+export function parsePulseIdInput(text) {
+  const legacy = decodePulseId(text);
+  if (legacy) return { ...legacy, kind: 'legacy' };
+  const piped = parseAddressPubkey(unwrapPulseIdText(text));
+  if (piped) return piped;
+  return parseShortPulseId(text);
 }

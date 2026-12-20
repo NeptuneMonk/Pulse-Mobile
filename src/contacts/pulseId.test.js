@@ -1,6 +1,11 @@
 import {
   decodePulseId,
   encodePulseId,
+  formatPulseAddLink,
+  formatPulseColonId,
+  formatShortPulseId,
+  parsePulseIdInput,
+  parseShortPulseId,
   pulseIdFailure,
   pulseIdFailureMessage,
 } from './pulseId';
@@ -66,4 +71,28 @@ test('a be1q Pulse ID is accepted and stored in lowercase', () => {
   const id = encodePulseId({ address: be1.toUpperCase(), pkx, pky });
   expect(decodePulseId(id)).toMatchObject({ address: be1, pkx, pky });
   expect(pulseIdFailure(be1.toUpperCase())).toBe('address-only');
+});
+
+test('short Pulse ID helpers parse bare, pulse:, and add-link forms', () => {
+  const be1 = 'be1q0xcqpzrky6eff2g52qdye53xkk9jxkvr6p27vz';
+  expect(formatShortPulseId(be1.toUpperCase())).toBe(be1);
+  expect(formatPulseColonId(address)).toBe(`pulse:${address}`);
+  expect(formatPulseAddLink(be1)).toBe(`https://pulsemobile.app/#add=${be1}`);
+  expect(parseShortPulseId(address)).toMatchObject({ address, kind: 'short', form: 'bare' });
+  expect(parseShortPulseId(`pulse:${be1.toUpperCase()}`)).toMatchObject({ address: be1, form: 'pulse' });
+  expect(parseShortPulseId(`https://pulsemobile.app/#add=${address}`)).toMatchObject({ address, form: 'url' });
+  expect(decodePulseId(address)).toBeNull();
+  expect(pulseIdFailure(address)).toBe('address-only');
+});
+
+test('parsePulseIdInput keeps legacy pulse://id and address|pubkey forms', () => {
+  const id = encodePulseId({ address, pkx, pky, name: 'Ada', includePublic: true });
+  expect(parsePulseIdInput(id)).toMatchObject({ address, pkx, pky, name: 'Ada', kind: 'legacy' });
+  expect(parsePulseIdInput(`${address}|${pkx}|${pky}`)).toMatchObject({
+    address, pkx, pky, kind: 'legacy-pipe',
+  });
+  expect(parsePulseIdInput(`${address}|02${'ab'.repeat(32)}`)).toMatchObject({
+    address, pubkey: `02${'ab'.repeat(32)}`, kind: 'legacy-pipe',
+  });
+  expect(decodePulseId(id).address).toBe(address);
 });
