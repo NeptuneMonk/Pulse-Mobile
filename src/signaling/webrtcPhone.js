@@ -14,6 +14,12 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { Buffer } from 'buffer';
 import { eciesDecrypt, unwrapSEC } from '../crypto/ecies';
 import { buildAndBroadcast } from './txBuilder';
+import { getRawTx } from './chainExplorer';
+import {
+  attachRingFunding,
+  resolveRingFundingUtxos,
+  ringFundingExtraOutputs,
+} from './ringFunding';
 import { iceConfigSummary, iceForCall, syncRelayMode } from '../config/ice';
 import { getMempoolApiBase, getMempoolWsUrl, addressTxsUrl } from '../config/chain';
 import { requestCallMedia } from '../phone/mediaPermissions';
@@ -153,9 +159,11 @@ export async function applyAnswer(pc, answerSDP) {
  * @param {string} callerPKX - Caller's PKX hex
  * @param {string} callerPKY - Caller's PKY hex
  * @param {string} network - Network name (e.g., 'btc-testnet')
+ * @param {{ fundRecipientSats?: number }} [options] - Optional gift paid to the
+ *   recipient in the same RING tx. Default 0 keeps the historical signature.
  * @returns {Promise<{txid: string, success: boolean}>}
  */
-export async function broadcastRing(recipientAddress, pkx, pky, sdpOffer, wif, callerAddress, callerPKX, callerPKY, network) {
+export async function broadcastRing(recipientAddress, pkx, pky, sdpOffer, wif, callerAddress, callerPKX, callerPKY, network, options = {}) {
   const compressed = compressSDP(sdpOffer);
   // Embed caller identity: address|pkx|pky|sdp
   const message = `RING:${callerAddress}|${callerPKX}|${callerPKY}|${compressed}`;
@@ -164,11 +172,13 @@ export async function broadcastRing(recipientAddress, pkx, pky, sdpOffer, wif, c
     salt: callStamp(),
   });
 
+  const extraOutputs = ringFundingExtraOutputs(recipientAddress, options?.fundRecipientSats);
+
   const result = await buildAndBroadcast(
     wif,
     txData.addresses,
     network,
-    [],
+    extraOutputs,
     0,
     RING_DUST,
     [],
@@ -181,7 +191,7 @@ export async function broadcastRing(recipientAddress, pkx, pky, sdpOffer, wif, c
 /**
  * Build and broadcast an ANSWER transaction.
  */
-export async function broadcastAnswer(callerAddress, pkx, pky, sdpAnswer, wif, network, callId) {
+export async function broadcastAnswer(callerAddress, pkx, pky, sdpAnswer, wif, network, callId, syntheticUtxos = null) {
   const compressed = compressSDP(sdpAnswer);
   const marked = callId ? `${compressed}\na=pulse-call:${callId}` : compressed;
   const message = `ANSW:${marked}`;
@@ -199,6 +209,8 @@ export async function broadcastAnswer(callerAddress, pkx, pky, sdpAnswer, wif, n
     ANSW_DUST,
     [],
     txData.taxInsertIndex,
+    null,
+    syntheticUtxos,
   );
   if (result?.txid) rememberOutboundTxid(result.txid);
   return result;
@@ -293,7 +305,7 @@ export function decodeCallSignal(tx, myAddress, privateKey) {
 export function acceptMempoolListTx(tx, myAddress) {
   const signal = decodeCallSignal(tx, myAddress, null);
   if (!signal) return null;
-  return { ...signal, source: 'mempool-list' };
+  return attachRingFunding({ ...signal, source: 'mempool-list' }, tx, myAddress);
 }
 
 /**
@@ -493,7 +505,7 @@ function classifyWatchedTx(tx, myAddress, firstSeenMs, acceptRecentConfirmed) {
   }
   fields.reason = signal.type === 'ANSW' ? 'parsed ANSW' : 'parsed RING';
   fields.source = confirmed ? 'recently-confirmed' : 'mempool';
-  return { fields, signal };
+  return { fields, signal: attachRingFunding(signal, tx, myAddress) };
 }
 
 /**
@@ -776,6 +788,7 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
             if (!hex) return { ok: false, status: res.status, error: 'empty hex' };
             const tx = txFromHex(hex, txid);
             if (!tx?.txid) return { ok: false, status: res.status, error: 'hex did not decode' };
+            tx.hex = hex;
             return { ok: true, status: res.status, tx };
           } catch (e) {
             return { ok: false, status: 0, error: e?.message || 'fetch failed' };
@@ -846,6 +859,11 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
  */
 export function sdpHasVideo(sdp) {
   return /m=video\s/.test(sdp || '');
+}
+
+/** Synthetic UTXOs from a funded RING, fetching hex when the poll had none. */
+export async function ringFundingUtxosForAnswer(signal, myAddress) {
+  return resolveRingFundingUtxos(signal, myAddress, { getRawTx });
 }
 
 /**

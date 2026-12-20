@@ -19,6 +19,7 @@ import {
   decryptCallSignal,
   cleanupCall,
   sdpHasVideo,
+  ringFundingUtxosForAnswer,
 } from '../signaling/webrtcPhone';
 import { callLog, stageLog } from '../phone/callDebugLog';
 import {
@@ -216,6 +217,7 @@ export default function ActiveCall({
   callType = 'audio', // 'audio' or 'video'
   answeringMachine = null, // { greetingUrl, maxSeconds, onRecorded } — auto-record after connect
   preview = null, // development screenshots only: { state, reason, message }
+  fundRecipientSats = 0,
 }) {
   const [callState, setCallState] = useState(isIncoming ? 'answering' : 'initiating');
   const [muted, setMuted] = useState(false);
@@ -541,7 +543,8 @@ export default function ActiveCall({
       try {
         ringResult = await broadcastRing(
           contact.address, contact.pkx, contact.pky,
-          offerSDP, wif, userAddress, userPKX, userPKY, network
+          offerSDP, wif, userAddress, userPKX, userPKY, network,
+          { fundRecipientSats: fundRecipientSats || 0 },
         );
       } catch (broadcastError) {
         stageLog('RING_BROADCAST', { ok: false, error: broadcastError.message, elapsedMs: Date.now() - startedAt });
@@ -703,7 +706,7 @@ export default function ActiveCall({
       setFailMessage(e.message || '');
       hangUp('outgoing-failed');
     }
-  }, [contact, wif, userAddress, network, privateKeyBytes, callType, setupRemoteStream, attachLocalVideo]);
+  }, [contact, wif, userAddress, userPKX, userPKY, network, privateKeyBytes, callType, fundRecipientSats, setupRemoteStream, attachLocalVideo]);
 
   // ── INCOMING CALL ────────────────────────────────────────────────
   const answerIncomingCall = useCallback(async () => {
@@ -840,8 +843,18 @@ export default function ActiveCall({
         return;
       }
       callLog('TX', 'BROADCASTING ANSW VIA ELEKTRON MEMPOOL...');
+      let fundingUtxos = [];
       try {
-        const answResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, answerSDP, wif, network, incomingSignal?.txid || null);
+        fundingUtxos = await ringFundingUtxosForAnswer(incomingSignal, userAddress);
+        if (fundingUtxos.length) {
+          callLog('TX', `RING FUNDING UTXO READY — ${fundingUtxos[0].value} sats vout ${fundingUtxos[0].vout}`);
+        }
+      } catch (fundErr) {
+        callLog('WARN', `RING FUNDING LOOKUP FAILED: ${fundErr.message}`);
+        fundingUtxos = [];
+      }
+      try {
+        const answResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, answerSDP, wif, network, incomingSignal?.txid || null, fundingUtxos);
         callLog('TX', 'ANSW BROADCAST SUCCESS', { txid: answResult?.txid });
         stageLog('ANSW_BROADCAST', { ok: true, txid: answResult?.txid || null, elapsedMs: Date.now() - startedAt });
         stageLog('ANSWERER_WAITING', {
@@ -868,7 +881,7 @@ export default function ActiveCall({
           callLog('WARN', 'RETRYING IN 3 SECONDS...');
           await new Promise(r => setTimeout(r, 3000));
           if (hungUpRef.current) return;
-          const retryResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, pc.localDescription?.sdp || answerSDP, wif, network, incomingSignal?.txid || null);
+          const retryResult = await broadcastAnswer(replyAddress, replyPKX, replyPKY, pc.localDescription?.sdp || answerSDP, wif, network, incomingSignal?.txid || null, fundingUtxos);
           callLog('TX', 'ANSW RETRY SUCCESS', { txid: retryResult?.txid });
           stageLog('ANSW_BROADCAST', { ok: true, txid: retryResult?.txid || null, retry: true, elapsedMs: Date.now() - startedAt });
           stageLog('ANSWERER_WAITING', {
@@ -907,7 +920,7 @@ export default function ActiveCall({
       setFailMessage(e.message || '');
       hangUp('incoming-failed');
     }
-  }, [incomingSignal, contact, wif, network, privateKeyBytes, setupRemoteStream, attachLocalVideo]);
+  }, [incomingSignal, contact, wif, userAddress, network, privateKeyBytes, setupRemoteStream, attachLocalVideo]);
 
   // Start call on mount. A development preview paints a state and does not start media.
   useEffect(() => {
