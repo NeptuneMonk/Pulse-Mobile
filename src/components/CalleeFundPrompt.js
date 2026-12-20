@@ -1,7 +1,7 @@
 /**
  * Terminal prompt shown before ringing a contact whose signaling address
- * looks too empty to pay for ANSW. CALL ANYWAY exists because the explorer
- * cannot see Elek on the callee's derived change address.
+ * looks too empty to pay for ANSW. CALL ANYWAY covers a slow lookup and any
+ * leftover coins still sitting on an older derived change address.
  */
 import React, { useMemo, useState } from 'react';
 import {
