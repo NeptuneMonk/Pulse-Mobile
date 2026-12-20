@@ -68,8 +68,7 @@ export default function MeProfileBackup({ onImported }) {
   };
 
   return (
-    <section className="me-card" data-testid="me-profile-backup">
-      <h2 className="phone-section" style={{ fontSize: 16 }}>Profile backup</h2>
+    <section className="stack" data-testid="me-profile-backup">
       <p className="lede">
         Save a passphrase-protected backup of this profile, or load one from a file.
         The raw private key stays in Advanced.

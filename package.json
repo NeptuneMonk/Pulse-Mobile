@@ -39,7 +39,8 @@
       "react-app"
     ],
     "globals": {
-      "BigInt": "readonly"
+      "BigInt": "readonly",
+      "globalThis": "readonly"
     },
     "rules": {
       "react-hooks/exhaustive-deps": "off"

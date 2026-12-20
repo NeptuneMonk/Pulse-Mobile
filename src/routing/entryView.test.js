@@ -1,4 +1,5 @@
 import {
+  addAddressFromHash,
   hashName,
   hasRelayQuery,
   hasStoredWif,
@@ -28,6 +29,15 @@ test('a stored signaling WIF opens the phone app', () => {
     hash: '',
     search: '',
     storage: memoryStorage({ [WIF_STORAGE_KEY]: 'L1example' }),
+    standalone: false,
+  })).toBe(true);
+});
+
+test('#add=<address> opens the phone app for a first-time visitor', () => {
+  expect(shouldShowPhoneApp({
+    hash: '#add=1BoatSLRHtKNngkdXEeobR76b53LETtpyT',
+    search: '',
+    storage: memoryStorage(),
     standalone: false,
   })).toBe(true);
 });
@@ -86,6 +96,11 @@ test('#about wins over standalone display and relay query flags', () => {
     storage: memoryStorage({ [WIF_STORAGE_KEY]: 'L1example' }),
     standalone: true,
   })).toBe(false);
+});
+
+test('add hashes expose the short address for the contact sheet', () => {
+  expect(addAddressFromHash('#add=1BoatSLRHtKNngkdXEeobR76b53LETtpyT')).toBe('1BoatSLRHtKNngkdXEeobR76b53LETtpyT');
+  expect(addAddressFromHash('#app')).toBeNull();
 });
 
 test('hash names ignore a leading hash and extra query text', () => {

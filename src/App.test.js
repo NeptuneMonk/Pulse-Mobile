@@ -64,6 +64,14 @@ test('stored WIF opens the phone app', () => {
   view.unmount();
 });
 
+test('#add=<address> opens the phone app so the add-contact sheet can run', () => {
+  setLocation({ hash: '#add=1BoatSLRHtKNngkdXEeobR76b53LETtpyT' });
+  const view = renderApp();
+  expect(view.host.querySelector('[data-testid="phone-app"]')).not.toBeNull();
+  expect(view.host.querySelector('[data-testid="landing-page"]')).toBeNull();
+  view.unmount();
+});
+
 test('#app opens the phone app', () => {
   setLocation({ hash: '#app' });
   const view = renderApp();

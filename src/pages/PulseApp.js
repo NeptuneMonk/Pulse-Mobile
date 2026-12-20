@@ -9,12 +9,31 @@ import CallSettings from '../components/CallSettings';
 import SignalingKeyStatus from '../components/SignalingKeyStatus';
 import SignalMeter from '../components/SignalMeter';
 import MeSignalCredit from '../components/MeSignalCredit';
-import MeProfileBackup from '../components/MeProfileBackup';
+import MeBackupSync from '../components/MeBackupSync';
+import MeProfileCard from '../components/MeProfileCard';
+import AddContactSheet from '../components/AddContactSheet';
 import { loadOrCreateIdentity } from '../storage/keys';
 import { loadSettings, loadGreeting } from '../storage/settings';
 import { addVoicemail, listVoicemails, deleteVoicemail } from '../storage/voicemail';
 import { addContact, loadContacts, removeContact, toDialerContact } from '../contacts/contacts';
-import { decodePulseId, pulseIdFailure, pulseIdFailureMessage } from '../contacts/pulseId';
+import { LOOKING_UP_COPY, resolveAddContact } from '../contacts/lookup';
+import {
+  contactsBackupStatus,
+  loadLastContactsBackup,
+  loadLastPublished,
+  loadProfileDraft,
+  profilePublishStatus,
+} from '../storage/profileState';
+import {
+  creditNeeded,
+  previewBackupFromChain,
+  publishContactsBackupOnChain,
+  publishProfileOnChain,
+  restoreBackupFromChain,
+  restoreProfileFromChain,
+} from '../phone/chainPublish';
+import { loadIdentityBalance } from '../phone/identityBalance';
+import { addAddressFromHash } from '../routing/entryView';
 import PulseIdCard from '../components/PulseIdCard';
 import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
@@ -77,6 +96,20 @@ export default function PulseApp() {
   const [form, setForm] = useState({ name: '', address: '', pkx: '', pky: '' });
   const [pasteId, setPasteId] = useState('');
   const [scanning, setScanning] = useState(false);
+  const [profileDraft, setProfileDraft] = useState(() => loadProfileDraft());
+  const [publishedMeta, setPublishedMeta] = useState(() => loadLastPublished());
+  const [backupMeta, setBackupMeta] = useState(() => loadLastContactsBackup());
+  const [creditBalance, setCreditBalance] = useState(null);
+  const [openTopUp, setOpenTopUp] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [publishNotice, setPublishNotice] = useState('');
+  const [publishPreview, setPublishPreview] = useState(null);
+  const [restorePreview, setRestorePreview] = useState(null);
+  const [restoreNotice, setRestoreNotice] = useState('');
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [addLookup, setAddLookup] = useState({ lookingUp: false, error: '', preview: null });
+  const [chainBackupBanner, setChainBackupBanner] = useState(null);
+  const backupCheckRef = useRef(0);
   const activeCallRef = useRef(null);
   const incomingRef = useRef(null);
   const callConnectedRef = useRef(false);
@@ -152,6 +185,9 @@ export default function PulseApp() {
   const refreshLists = useCallback(() => {
     setContacts(loadContacts());
     setHistory(getCallHistory());
+    setProfileDraft(loadProfileDraft());
+    setPublishedMeta(loadLastPublished());
+    setBackupMeta(loadLastContactsBackup());
     listVoicemails().then(setVoicemails).catch(() => {});
   }, []);
 
@@ -515,21 +551,186 @@ export default function PulseApp() {
     toast.success('Voicemail saved on this device');
   };
 
-  const saveIdText = (text) => {
-    const parsed = decodePulseId(text);
-    if (!parsed) {
-      toast.error(pulseIdFailureMessage(pulseIdFailure(text)));
-      return;
-    }
-    if (parsed.address === identity.address || sameAddressKey(parsed.address, identity.address)) {
-      toast.error('That ID is this device');
-      return;
-    }
-    addContact(parsed);
-    setPasteId('');
+  const closeAddSheet = () => {
+    setAddLookup({ lookingUp: false, error: '', preview: null });
     setScanning(false);
-    refreshLists();
-    toast.success(`Saved ${parsed.name || 'Pulse ID'}`);
+  };
+
+  const beginAddLookup = async (text) => {
+    const raw = String(text || '').trim();
+    if (!raw) return;
+    setAdding(true);
+    setTab('contacts');
+    setScanning(false);
+    setPasteId(raw);
+    setAddLookup({ lookingUp: true, error: '', preview: null });
+    try {
+      const resolved = await resolveAddContact(raw, { contacts: contactsRef.current });
+      if (!resolved.ok) {
+        setAddLookup({ lookingUp: false, error: resolved.message, preview: null });
+        return;
+      }
+      if (identity && (resolved.preview.address === identity.address || sameAddressKey(resolved.preview.address, identity.address))) {
+        setAddLookup({ lookingUp: false, error: 'That ID is this device', preview: null });
+        return;
+      }
+      setAddLookup({ lookingUp: false, error: '', preview: resolved.preview });
+    } catch (err) {
+      setAddLookup({ lookingUp: false, error: err.message || LOOKING_UP_COPY, preview: null });
+    }
+  };
+
+  const confirmAddContact = () => {
+    const preview = addLookup.preview;
+    if (!preview) return;
+    try {
+      addContact(preview);
+      setPasteId('');
+      closeAddSheet();
+      refreshLists();
+      toast.success(`Saved ${preview.name || 'Pulse ID'}`);
+    } catch (err) {
+      setAddLookup({ lookingUp: false, error: err.message, preview: null });
+    }
+  };
+
+  const routeToTopUp = () => {
+    setTab('me');
+    setPanel('main');
+    setOpenTopUp(true);
+    toast.error('Needs Signal credit');
+  };
+
+  const refreshCredit = async () => {
+    if (!identity) return 0;
+    try {
+      const total = await loadIdentityBalance(identity);
+      setCreditBalance(total);
+      return total;
+    } catch {
+      return creditBalance;
+    }
+  };
+
+  const publishProfileNow = async (draft) => {
+    const balance = await refreshCredit();
+    if (creditNeeded(balance)) {
+      routeToTopUp();
+      return false;
+    }
+    setPublishing(true);
+    setPublishNotice('Publishing profile…');
+    try {
+      const result = await publishProfileOnChain({ identity, profile: draft });
+      setPublishedMeta(result.meta);
+      setProfileDraft(loadProfileDraft());
+      setPublishNotice('Profile broadcast accepted · pending confirmation');
+      toast.success('Profile published');
+      return true;
+    } catch (err) {
+      if (err.code === 'insufficient-funds') {
+        routeToTopUp();
+        setPublishNotice('');
+        return false;
+      }
+      setPublishNotice(err.message || 'Could not publish the profile');
+      toast.error(err.message || 'Could not publish the profile');
+      return false;
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const openPublishUpdates = () => {
+    const profileStatus = profilePublishStatus({ draft: profileDraft, published: publishedMeta });
+    const contactStatus = contactsBackupStatus({ contacts, backup: backupMeta });
+    setPublishPreview({
+      profile: profileStatus.kind !== 'published' && profileStatus.kind !== 'pending',
+      contacts: contactStatus.kind === 'unsaved' || (contacts.length > 0 && contactStatus.kind !== 'backed-up' && contactStatus.kind !== 'pending'),
+      contactCount: contacts.length,
+      profileFields: profileDraft,
+    });
+  };
+
+  const confirmPublishUpdates = async () => {
+    if (!publishPreview) return;
+    const balance = await refreshCredit();
+    if (creditNeeded(balance)) {
+      routeToTopUp();
+      return;
+    }
+    setSyncBusy(true);
+    setPublishNotice('Publishing updates…');
+    try {
+      if (publishPreview.profile) {
+        await publishProfileOnChain({ identity, profile: profileDraft });
+      }
+      if (publishPreview.contacts) {
+        await publishContactsBackupOnChain({ identity, contacts: loadContacts() });
+      }
+      refreshLists();
+      setPublishPreview(null);
+      setPublishNotice('Updates broadcast accepted · pending confirmation');
+      toast.success('Updates published');
+    } catch (err) {
+      if (err.code === 'insufficient-funds') {
+        routeToTopUp();
+      } else {
+        toast.error(err.message || 'Could not publish updates');
+        setPublishNotice(err.message || 'Could not publish updates');
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const startRestoreFromChain = async () => {
+    setSyncBusy(true);
+    setRestoreNotice('');
+    try {
+      await restoreProfileFromChain({ identity });
+      const preview = await previewBackupFromChain({ identity, contacts: loadContacts() });
+      setRestorePreview(preview);
+      refreshLists();
+    } catch (err) {
+      setRestorePreview({ status: 'not_found' });
+      setRestoreNotice(err.message || 'Could not scan the chain');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const confirmRestoreFromChain = async (preview = restorePreview) => {
+    setSyncBusy(true);
+    try {
+      const result = await restoreBackupFromChain({ identity, preview });
+      refreshLists();
+      setRestorePreview(null);
+      setChainBackupBanner(null);
+      setRestoreNotice(result.status === 'found'
+        ? `Merged ${result.preview.contactCount} contacts from the encrypted backup.`
+        : 'No encrypted contacts backup was found.');
+    } catch (err) {
+      setRestoreNotice(err.message || 'Could not restore contacts');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const checkChainBackupAfterRestore = async (nextIdentity, previousCount) => {
+    const token = backupCheckRef.current + 1;
+    backupCheckRef.current = token;
+    const localCount = loadContacts().length;
+    if (localCount > previousCount && previousCount > 0) return;
+    try {
+      const preview = await previewBackupFromChain({ identity: nextIdentity, contacts: loadContacts() });
+      if (token !== backupCheckRef.current) return;
+      if (preview.status === 'found' && preview.contactCount > localCount) {
+        setChainBackupBanner(preview);
+      }
+    } catch {
+      /* a missing backup is not an error after a file restore */
+    }
   };
 
   const submitContact = (e) => {
@@ -545,6 +746,7 @@ export default function PulseApp() {
   };
 
   const applyImportedIdentity = (next, notice) => {
+    const previousCount = loadContacts().length;
     const message = notice || 'Profile loaded. Me now shows this restored Pulse ID and signal credit.';
     setIdentity(next);
     refreshLists();
@@ -552,8 +754,21 @@ export default function PulseApp() {
     setShowAdvanced(false);
     setTab('me');
     setProfileNotice(message);
+    setChainBackupBanner(null);
     toast.success(message);
+    checkChainBackupAfterRestore(next, previousCount);
   };
+
+  useEffect(() => {
+    if (!identity) return undefined;
+    const openFromHash = () => {
+      const address = addAddressFromHash(window.location.hash);
+      if (address) beginAddLookup(address);
+    };
+    openFromHash();
+    window.addEventListener('hashchange', openFromHash);
+    return () => window.removeEventListener('hashchange', openFromHash);
+  }, [identity]);
 
   const playVm = (row) => {
     if (!row.blob) return;
@@ -708,8 +923,18 @@ export default function PulseApp() {
               {tab === 'contacts' && (
                 <div className="stack">
                   <p className="lede">People you can call. Your Pulse ID is on Me.</p>
+                  {contactsBackupStatus({ contacts, backup: backupMeta }).unsavedCount > 0 ? (
+                    <button
+                      type="button"
+                      className="sync-pill"
+                      data-testid="contacts-unsaved-pill"
+                      onClick={() => { setTab('me'); setPanel('main'); }}
+                    >
+                      {contactsBackupStatus({ contacts, backup: backupMeta }).unsavedCount} contacts not backed up · Sync
+                    </button>
+                  ) : null}
                   <div className="row-actions">
-                    <button type="button" className="term-btn" onClick={() => setAdding((v) => !v)} data-testid="toggle-add">
+                    <button type="button" className="term-btn" onClick={() => { setAdding((v) => !v); closeAddSheet(); }} data-testid="toggle-add">
                       {showAdd ? 'Close' : 'Add'}
                     </button>
                   </div>
@@ -719,21 +944,28 @@ export default function PulseApp() {
                       <textarea
                         value={pasteId}
                         onChange={(e) => setPasteId(e.target.value)}
-                        placeholder="Paste a pulse://id?… link"
+                        placeholder="Paste a Pulse ID, short link, or address"
                         aria-label="Paste a Pulse ID"
                         data-testid="paste-pulse-id"
                       />
                       <div className="row-actions">
-                        <button type="button" onClick={() => saveIdText(pasteId)} className="term-btn">
-                          Save
+                        <button type="button" onClick={() => beginAddLookup(pasteId)} className="term-btn" data-testid="lookup-pulse-id">
+                          Look up
                         </button>
                         <button type="button" onClick={() => setScanning((v) => !v)} className="term-btn amber" data-testid="scan-pulse-id">
                           {scanning ? 'Close camera' : 'Scan'}
                         </button>
                       </div>
                       {scanning && (
-                        <QrScanner onResult={saveIdText} onClose={() => setScanning(false)} />
+                        <QrScanner onResult={beginAddLookup} onClose={() => setScanning(false)} />
                       )}
+                      <AddContactSheet
+                        lookingUp={addLookup.lookingUp}
+                        error={addLookup.error}
+                        preview={addLookup.preview}
+                        onAdd={confirmAddContact}
+                        onClose={closeAddSheet}
+                      />
                     </div>
                   )}
                   {contacts.length === 0 && !showAdd && (
@@ -841,10 +1073,59 @@ export default function PulseApp() {
                   {profileNotice ? (
                     <p className="me-notice" role="status" data-testid="profile-load-notice">{profileNotice}</p>
                   ) : null}
+                  {chainBackupBanner ? (
+                    <p className="me-notice" role="status" data-testid="chain-backup-banner">
+                      Found an encrypted contacts backup on-chain ({chainBackupBanner.contactCount} contacts).
+                      {' '}
+                      <button
+                        type="button"
+                        className="term-btn amber"
+                        data-testid="chain-backup-restore"
+                        onClick={() => {
+                          setRestorePreview(chainBackupBanner);
+                          confirmRestoreFromChain(chainBackupBanner);
+                        }}
+                      >
+                        Restore
+                      </button>
+                    </p>
+                  ) : null}
+                  <MeProfileCard
+                    draft={profileDraft}
+                    published={publishedMeta}
+                    creditEmpty={creditNeeded(creditBalance)}
+                    publishing={publishing}
+                    publishNotice={publishNotice}
+                    onDraftChange={setProfileDraft}
+                    onNeedCredit={routeToTopUp}
+                    onSavePublish={publishProfileNow}
+                  />
                   <h2 className="phone-section" style={{ fontSize: 16 }}>Your {APP_NAME} ID</h2>
-                  <PulseIdCard key={identity.address} identity={identity} />
-                  <MeSignalCredit identity={identity} />
-                  <MeProfileBackup onImported={(next) => applyImportedIdentity(next)} />
+                  <PulseIdCard key={`${identity.address}-${publishedMeta?.txid || 'local'}`} identity={identity} published={publishedMeta} />
+                  <MeSignalCredit
+                    identity={identity}
+                    openFund={openTopUp}
+                    onBalance={setCreditBalance}
+                  />
+                  <MeBackupSync
+                    contacts={contacts}
+                    draft={profileDraft}
+                    published={publishedMeta}
+                    backupMeta={backupMeta}
+                    creditEmpty={creditNeeded(creditBalance)}
+                    busy={syncBusy || publishing}
+                    publishPreview={publishPreview}
+                    restorePreview={restorePreview}
+                    restoreNotice={restoreNotice}
+                    onNeedCredit={routeToTopUp}
+                    onOpenPublish={openPublishUpdates}
+                    onConfirmPublish={confirmPublishUpdates}
+                    onCancelPublish={() => setPublishPreview(null)}
+                    onRestoreFromChain={startRestoreFromChain}
+                    onConfirmRestore={confirmRestoreFromChain}
+                    onCancelRestore={() => setRestorePreview(null)}
+                    onImported={(next) => applyImportedIdentity(next)}
+                  />
                   <button type="button" className="term-btn amber" data-testid="open-settings" onClick={() => setPanel('settings')}>
                     Settings
                   </button>

@@ -50,6 +50,11 @@ jest.mock('../signaling/addressBalance', () => ({
   getBalanceForKey: jest.fn(),
 }));
 
+jest.mock('../protocol/profileScan', () => ({
+  scanLatestProfile: jest.fn(async () => ({ status: 'not_found', record: null })),
+  scanLatestBackup: jest.fn(async () => ({ status: 'not_found', record: null })),
+}));
+
 jest.mock('../storage/keys', () => ({
   loadOrCreateIdentity: jest.fn(),
   importIdentity: jest.fn(),
@@ -138,6 +143,10 @@ test('Me tab shows the live Elek balance and backup controls', async () => {
   expect(view.host.querySelector('[data-testid="me-load-profile"]').textContent).toMatch(/Load profile from file/);
   expect(view.host.querySelector('[data-testid="me-refresh-balance"]')).not.toBeNull();
   expect(view.host.querySelector('[data-testid="me-top-up"]')).not.toBeNull();
+  expect(view.host.querySelector('[data-testid="profile-display-name"]').textContent).toBe('Ada');
+  await act(async () => {
+    view.host.querySelector('[data-testid="edit-profile"]').click();
+  });
   expect(view.host.querySelector('[aria-label="Display name"]').value).toBe('Ada');
 
   await act(async () => {

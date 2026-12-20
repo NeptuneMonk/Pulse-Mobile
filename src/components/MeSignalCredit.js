@@ -3,12 +3,16 @@ import { toast } from 'sonner';
 import { explorerAddressUrl, formatLeptons } from '../config/chain';
 import { loadIdentityBalance } from '../phone/identityBalance';
 
-export default function MeSignalCredit({ identity }) {
+export default function MeSignalCredit({ identity, openFund = false, onBalance }) {
   const [balance, setBalance] = useState(null);
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(true);
   const [showFund, setShowFund] = useState(false);
   const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (openFund) setShowFund(true);
+  }, [openFund]);
 
   const refresh = useCallback(() => {
     setTick((n) => n + 1);
@@ -22,7 +26,10 @@ export default function MeSignalCredit({ identity }) {
     (async () => {
       try {
         const total = await loadIdentityBalance(identity);
-        if (!cancelled) setBalance(total);
+        if (!cancelled) {
+          setBalance(total);
+          onBalance?.(total);
+        }
       } catch (e) {
         if (!cancelled) setError(e.message || 'Balance lookup failed');
       } finally {

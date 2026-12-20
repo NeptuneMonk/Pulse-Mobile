@@ -17,6 +17,17 @@ export function hashName(hash) {
     .toLowerCase();
 }
 
+/** Address from `#add=<address>`, or null when the hash is not an add link. */
+export function addAddressFromHash(hash) {
+  const raw = String(hash || '').replace(/^#/, '').trim();
+  const match = raw.match(/^add=([^&]+)/i);
+  if (!match) return null;
+  let value = match[1];
+  try { value = decodeURIComponent(value); } catch { /* keep raw */ }
+  const address = String(value || '').trim();
+  return address || null;
+}
+
 export function hasRelayQuery(search) {
   try {
     return new URLSearchParams(search || '').has('relay');
@@ -45,7 +56,7 @@ export function hasStoredWif(storage) {
 
 /**
  * Show the phone app when the visitor is a returning user, opened the PWA,
- * followed an #app or ?relay= link, or already has a signaling key.
+ * followed an #app, #add=, or ?relay= link, or already has a signaling key.
  * #about always shows the landing page so returning users can read it again.
  */
 export function shouldShowPhoneApp({
@@ -57,6 +68,7 @@ export function shouldShowPhoneApp({
   const name = hashName(hash);
   if (LANDING_HASHES.has(name)) return false;
   if (name === 'app') return true;
+  if (addAddressFromHash(hash)) return true;
   if (hasRelayQuery(search)) return true;
   if (standalone) return true;
   if (hasStoredWif(storage)) return true;
