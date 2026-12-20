@@ -696,6 +696,20 @@ button, input, textarea {
   font-size: 14px;
 }
 
+.phone-app input[type="file"]::file-selector-button {
+  min-height: 44px;
+  margin-right: 10px;
+  padding: 0 12px;
+  border: 1px solid rgba(106, 0, 255, 0.55);
+  border-radius: 10px;
+  background: #10101a;
+  color: var(--phosphor);
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 @media (min-width: 520px) {
   .phone-stage {
     align-items: center;
