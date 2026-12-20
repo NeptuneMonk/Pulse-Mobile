@@ -62,8 +62,9 @@ export async function broadcast(txHex) {
   return (await resp.text()).trim();
 }
 
-export async function getBalance(address) {
-  const resp = await apiFetch(`/address/${address}`);
+export async function getBalance(address, options = {}) {
+  const timeout = options && typeof options.timeout === 'number' ? options.timeout : 20000;
+  const resp = await apiFetch(`/address/${address}`, { timeout });
   const data = await resp.json();
   const funded = data.chain_stats?.funded_txo_sum || 0;
   const spent = data.chain_stats?.spent_txo_sum || 0;

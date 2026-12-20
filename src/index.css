@@ -394,7 +394,8 @@ button, input, textarea {
 }
 
 .phone-call,
-.phone-incoming {
+.phone-incoming,
+.phone-fund {
   position: absolute;
   inset: 0;
   z-index: 5;
@@ -551,6 +552,58 @@ button, input, textarea {
   min-width: 0;
   min-height: 64px;
   font-size: 16px;
+}
+
+.fund-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 14px 10px;
+}
+
+.phone-fund .incoming-name {
+  font-size: 26px;
+}
+
+.fund-balance {
+  color: var(--amber);
+  font-size: 18px;
+  letter-spacing: 0.04em;
+}
+
+.fund-label {
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--phosphor-dim);
+  text-transform: uppercase;
+}
+
+.fund-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.fund-actions {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px calc(12px + env(safe-area-inset-bottom));
+  overflow-x: hidden;
+}
+
+.fund-actions .term-btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  white-space: normal;
+  letter-spacing: 0.08em;
+  line-height: 1.25;
+  padding: 10px 12px;
 }
 
 .phone-dialer-embed {

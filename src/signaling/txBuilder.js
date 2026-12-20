@@ -246,11 +246,15 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
   }
   const beforeSpendFilter = allUtxos.length;
   allUtxos = excludeSpent(allUtxos, blocked);
-  // Add synthetic UTXOs (change outputs from previous sequential transactions)
+  // Add synthetic UTXOs (change outputs from previous sequential transactions,
+  // or a RING funding output the explorer /utxo list has not indexed yet).
+  // Skip an outpoint already present so the same coin is never selected twice.
   if (syntheticUtxos && syntheticUtxos.length > 0) {
+    const seen = new Set(allUtxos.map((u) => `${u.txid}:${u.vout}`));
     for (const su of syntheticUtxos) {
       const id = `${su.txid}:${su.vout}`;
-      if (blocked.has(id)) continue;
+      if (blocked.has(id) || seen.has(id)) continue;
+      seen.add(id);
       allUtxos.push({ txid: su.txid, vout: su.vout, value: su.value, status: { confirmed: false }, source: su.source || 'change', _rawTxHex: su.rawTxHex });
     }
   }
