@@ -4,6 +4,7 @@ import { FiClock, FiGrid, FiUser, FiUsers } from 'react-icons/fi';
 import PhoneDialer from '../components/PhoneDialer';
 import ActiveCall from '../components/ActiveCall';
 import IncomingCallAlert from '../components/IncomingCallAlert';
+import CalleeFundPrompt, { CalleeBalanceCheck } from '../components/CalleeFundPrompt';
 import CallSettings from '../components/CallSettings';
 import SignalingKeyStatus from '../components/SignalingKeyStatus';
 import SignalMeter from '../components/SignalMeter';
@@ -23,6 +24,13 @@ import { unlockCallAudio } from '../phone/callTones';
 import CallDebugPanel from '../components/CallDebugPanel';
 import { getChainParams } from '../config/chain';
 import { APP_NAME } from '../config/brand';
+import { getBalance } from '../signaling/chainExplorer';
+import { getBalanceForKey } from '../signaling/addressBalance';
+import {
+  BALANCE_CHECK_TIMEOUT_MS,
+  needsCalleeFundingPrompt,
+  withTimeout,
+} from '../phone/calleeFunding';
 
 const TABS = [
   { id: 'contacts', label: 'Contacts', icon: FiUsers },
@@ -57,6 +65,8 @@ export default function PulseApp() {
   const [previewCall, setPreviewCall] = useState(null);
   const [activeCall, setActiveCall] = useState(null);
   const [incoming, setIncoming] = useState(null);
+  const [balanceChecking, setBalanceChecking] = useState(null);
+  const [fundingPrompt, setFundingPrompt] = useState(null);
   const [history, setHistory] = useState([]);
   const [voicemails, setVoicemails] = useState([]);
   const [form, setForm] = useState({ name: '', address: '', pkx: '', pky: '' });
@@ -68,6 +78,7 @@ export default function PulseApp() {
   const identityRef = useRef(null);
   const recentRef = useRef(new Map());
   const callRecordRef = useRef(null);
+  const outgoingCheckRef = useRef(0);
 
   useEffect(() => {
     let done = false;
@@ -120,6 +131,14 @@ export default function PulseApp() {
         incomingSignal: null,
         callType: 'audio',
         answeringMachine: null,
+      });
+    }
+    if (screen === 'fund') {
+      setFundingPrompt({
+        contact: { address: 'preview', urn: 'Ada', name: 'Ada', image: null, pkx: 'aa', pky: 'bb', hasKeys: true },
+        callType: 'audio',
+        contactBalanceSats: 0,
+        callerBalanceSats: 250000,
       });
     }
   }, []);
@@ -277,7 +296,7 @@ export default function PulseApp() {
     return () => monitor.disconnect();
   }, [identity, chain.id, findContact, refreshLists]);
 
-  const startOutgoing = (contact, callType) => {
+  const beginOutgoing = (contact, callType, fundRecipientSats = 0) => {
     const record = addCallRecord({
       type: 'outgoing',
       contactUrn: contact.urn || contact.name,
@@ -287,12 +306,88 @@ export default function PulseApp() {
       network: chain.id,
     });
     callRecordRef.current = record;
+    setBalanceChecking(null);
+    setFundingPrompt(null);
     setActiveCall({
       contact,
       isIncoming: false,
       incomingSignal: null,
       callType,
       answeringMachine: null,
+      fundRecipientSats: fundRecipientSats || 0,
+    });
+  };
+
+  const cancelOutgoingCheck = () => {
+    outgoingCheckRef.current += 1;
+    setBalanceChecking(null);
+    setFundingPrompt(null);
+  };
+
+  const startOutgoing = async (contact, callType) => {
+    const token = outgoingCheckRef.current + 1;
+    outgoingCheckRef.current = token;
+    setFundingPrompt(null);
+    setBalanceChecking({ contact, callType });
+
+    const lookupBalance = (form) => getBalance(form, { timeout: BALANCE_CHECK_TIMEOUT_MS });
+
+    let contactTotal = null;
+    try {
+      const contactBalance = await withTimeout(
+        getBalanceForKey(contact.address, lookupBalance),
+        BALANCE_CHECK_TIMEOUT_MS,
+        'Callee balance lookup timed out',
+      );
+      if (contactBalance && Number.isFinite(Number(contactBalance.total))) {
+        contactTotal = Number(contactBalance.total);
+      }
+    } catch (e) {
+      callLog('WARN', `CALLEE BALANCE LOOKUP SKIPPED: ${e.message || 'failed'}`);
+      contactTotal = null;
+    }
+
+    if (token !== outgoingCheckRef.current) return;
+    if (incomingRef.current || activeCallRef.current) {
+      setBalanceChecking(null);
+      return;
+    }
+    if (!needsCalleeFundingPrompt(contactTotal, callType)) {
+      beginOutgoing(contact, callType, 0);
+      return;
+    }
+
+    let callerBalanceSats = null;
+    const me = identityRef.current;
+    if (me?.address) {
+      try {
+        const [main, change] = await withTimeout(
+          Promise.all([
+            getBalanceForKey(me.address, lookupBalance),
+            me.changeAddress
+              ? getBalanceForKey(me.changeAddress, lookupBalance)
+              : Promise.resolve({ total: 0 }),
+          ]),
+          BALANCE_CHECK_TIMEOUT_MS,
+          'Caller balance lookup timed out',
+        );
+        callerBalanceSats = (main?.total || 0) + (change?.total || 0);
+      } catch {
+        callerBalanceSats = null;
+      }
+    }
+
+    if (token !== outgoingCheckRef.current) return;
+    if (incomingRef.current || activeCallRef.current) {
+      setBalanceChecking(null);
+      return;
+    }
+    setBalanceChecking(null);
+    setFundingPrompt({
+      contact,
+      callType,
+      contactBalanceSats: contactTotal,
+      callerBalanceSats,
     });
   };
 
@@ -448,6 +543,7 @@ export default function PulseApp() {
               incomingSignal={activeCall.incomingSignal}
               callType={activeCall.callType}
               answeringMachine={activeCall.answeringMachine}
+              fundRecipientSats={activeCall.fundRecipientSats || 0}
               onEnd={endCall}
               preview={previewSpec}
             />
@@ -459,6 +555,21 @@ export default function PulseApp() {
             onAccept={acceptIncoming}
             onDecline={() => declineIncoming('declined')}
             onMissed={() => declineIncoming('missed')}
+          />
+        ) : balanceChecking ? (
+          <CalleeBalanceCheck
+            contact={balanceChecking.contact}
+            onCancel={cancelOutgoingCheck}
+          />
+        ) : fundingPrompt ? (
+          <CalleeFundPrompt
+            contact={fundingPrompt.contact}
+            callType={fundingPrompt.callType}
+            contactBalanceSats={fundingPrompt.contactBalanceSats}
+            callerBalanceSats={fundingPrompt.callerBalanceSats}
+            onSendAndCall={(sats) => beginOutgoing(fundingPrompt.contact, fundingPrompt.callType, sats)}
+            onCallAnyway={() => beginOutgoing(fundingPrompt.contact, fundingPrompt.callType, 0)}
+            onCancel={cancelOutgoingCheck}
           />
         ) : panel === 'settings' ? (
           <>
