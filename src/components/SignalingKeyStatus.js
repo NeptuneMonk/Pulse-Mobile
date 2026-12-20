@@ -44,7 +44,6 @@ export default function SignalingKeyStatus({ identity, onImported }) {
       const next = importIdentity(importText);
       setImportText('');
       onImported(next);
-      toast.success('Signaling key imported');
     } catch (e) {
       toast.error(e.message || 'Could not import that key');
     }

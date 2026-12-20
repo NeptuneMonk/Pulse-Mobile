@@ -657,6 +657,45 @@ button, input, textarea {
   color: var(--live) !important;
 }
 
+.me-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-raised);
+}
+
+.me-credit-amount {
+  margin: 0;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  color: var(--phosphor);
+}
+
+.me-credit-amount.is-live {
+  color: var(--live);
+}
+
+.me-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(24, 242, 136, 0.45);
+  border-radius: 10px;
+  color: var(--live);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.phone-app input[type="file"] {
+  width: 100%;
+  min-height: 48px;
+  color: var(--phosphor-dim);
+  font-size: 14px;
+}
+
 @media (min-width: 520px) {
   .phone-stage {
     align-items: center;

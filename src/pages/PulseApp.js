@@ -8,6 +8,8 @@ import CalleeFundPrompt, { CalleeBalanceCheck } from '../components/CalleeFundPr
 import CallSettings from '../components/CallSettings';
 import SignalingKeyStatus from '../components/SignalingKeyStatus';
 import SignalMeter from '../components/SignalMeter';
+import MeSignalCredit from '../components/MeSignalCredit';
+import MeProfileBackup from '../components/MeProfileBackup';
 import { loadOrCreateIdentity } from '../storage/keys';
 import { loadSettings, loadGreeting } from '../storage/settings';
 import { addVoicemail, listVoicemails, deleteVoicemail } from '../storage/voicemail';
@@ -70,6 +72,7 @@ export default function PulseApp() {
   const [fundingPrompt, setFundingPrompt] = useState(null);
   const [history, setHistory] = useState([]);
   const [voicemails, setVoicemails] = useState([]);
+  const [profileNotice, setProfileNotice] = useState('');
   const [form, setForm] = useState({ name: '', address: '', pkx: '', pky: '' });
   const [pasteId, setPasteId] = useState('');
   const [scanning, setScanning] = useState(false);
@@ -484,6 +487,17 @@ export default function PulseApp() {
     toast.success('Contact saved');
   };
 
+  const applyImportedIdentity = (next, notice) => {
+    const message = notice || 'Profile loaded. Me now shows this restored Pulse ID and signal credit.';
+    setIdentity(next);
+    refreshLists();
+    setPanel('main');
+    setShowAdvanced(false);
+    setTab('me');
+    setProfileNotice(message);
+    toast.success(message);
+  };
+
   const playVm = (row) => {
     if (!row.blob) return;
     const url = URL.createObjectURL(row.blob);
@@ -598,7 +612,10 @@ export default function PulseApp() {
               </p>
               {showAdvanced && (
                 <div className="stack" style={{ marginTop: 16 }} data-testid="advanced-panel">
-                  <SignalingKeyStatus identity={identity} onImported={(next) => { setIdentity(next); refreshLists(); }} />
+                  <SignalingKeyStatus
+                    identity={identity}
+                    onImported={(next) => applyImportedIdentity(next, 'Profile loaded. Me now shows this restored Pulse ID and signal credit.')}
+                  />
                   <details className="term-fold">
                     <summary>Enter an address and key by hand</summary>
                     <form onSubmit={submitContact} className="stack" data-testid="add-contact" style={{ marginTop: 8 }}>
@@ -759,9 +776,14 @@ export default function PulseApp() {
               )}
 
               {tab === 'me' && (
-                <div className="stack">
+                <div className="stack" data-testid="me-tab">
+                  {profileNotice ? (
+                    <p className="me-notice" role="status" data-testid="profile-load-notice">{profileNotice}</p>
+                  ) : null}
                   <h2 className="phone-section" style={{ fontSize: 16 }}>Your {APP_NAME} ID</h2>
-                  <PulseIdCard identity={identity} />
+                  <PulseIdCard key={identity.address} identity={identity} />
+                  <MeSignalCredit identity={identity} />
+                  <MeProfileBackup onImported={(next) => applyImportedIdentity(next)} />
                   <button type="button" className="term-btn amber" data-testid="open-settings" onClick={() => setPanel('settings')}>
                     Settings
                   </button>

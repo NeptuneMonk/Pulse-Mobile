@@ -42,7 +42,6 @@ export default function KeyBackup({ onImported }) {
       setRestorePass('');
       setScanning(false);
       onImported(next);
-      toast.success('Signaling key restored');
     } catch (err) {
       toast.error(err.message || 'Could not restore that backup');
     } finally {
@@ -86,6 +85,7 @@ export default function KeyBackup({ onImported }) {
       <div className="space-y-2">
         <p className="text-[10px] font-mono text-amber-300">RESTORE ON THIS DEVICE</p>
         <input type="file" accept=".txt,text/plain" onChange={onFile}
+          data-testid="advanced-profile-file"
           className="block w-full text-[10px] font-mono text-amber-200" />
         <textarea value={restoreText} onChange={(e) => setRestoreText(e.target.value)}
           placeholder="Or paste a pulse-key backup"
@@ -99,8 +99,10 @@ export default function KeyBackup({ onImported }) {
         )}
         <input type="password" value={restorePass} onChange={(e) => setRestorePass(e.target.value)}
           placeholder="Passphrase" autoComplete="current-password"
+          data-testid="advanced-load-passphrase"
           className="w-full bg-black/50 border border-amber-900/40 rounded px-2 py-2 text-[11px] font-mono text-amber-100" />
         <button type="button" onClick={restore} disabled={busy || !restoreText.trim()}
+          data-testid="advanced-load-profile-submit"
           className="min-h-[44px] px-3 rounded border border-amber-700/50 text-[10px] font-mono text-amber-200 disabled:opacity-40">
           RESTORE
         </button>
