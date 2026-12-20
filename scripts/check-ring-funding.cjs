@@ -38,7 +38,7 @@ const {
 const ECPair = ECPairFactory(ecc);
 bitcoin.initEccLib(ecc);
 
-function buildRing({ fundSats = 0 } = {}) {
+function buildRing({ fundSats = 0, changeSats = 0 } = {}) {
   const network = getBitcoinjsNetwork();
   const sender = ECPair.makeRandom({ network });
   const recipient = ECPair.makeRandom({ network });
@@ -63,6 +63,9 @@ function buildRing({ fundSats = 0 } = {}) {
   const extras = ringFundingExtraOutputs(recipientAddress, fundSats);
   for (const extra of extras) {
     tx.addOutput(bitcoin.address.toOutputScript(extra.address, network), BigInt(extra.value));
+  }
+  if (changeSats > 548) {
+    tx.addOutput(bitcoin.address.toOutputScript(senderAddress, network), BigInt(changeSats));
   }
   return {
     hex: tx.toHex(),
@@ -151,5 +154,18 @@ const beFunding = findSpendableRingOutputs(beDecoded, beRecipientP2pkh);
 assert.strictEqual(beFunding.length, 1, 'be1q funding output must match the 1 address key');
 assert.strictEqual(beFunding[0].value, 100000);
 assert.deepStrictEqual(findSpendableRingOutputs(beDecoded, beRecipientP2wpkh), beFunding);
+
+const changeBack = buildRing({ fundSats: 100000, changeSats: 75000000 });
+const changeDecoded = decodeBuilt(changeBack);
+assert.ok(
+  decodeCallSignal(changeDecoded, changeBack.recipientAddress, null),
+  'RING still decodes when leftover change returns to the sender published address',
+);
+assert.strictEqual(
+  changeDecoded.vout.filter((out) => out.scriptpubkey_address === changeBack.senderAddress).length,
+  2,
+  'sender keeps the 547 dust output and a separate change output',
+);
+assert.ok(acceptMempoolListTx(changeDecoded, changeBack.recipientAddress), 'mempool-list accepts same-address change');
 
 console.log('check-ring-funding ok');

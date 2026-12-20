@@ -33,6 +33,30 @@ export function addressForForm(forms, form = readAddressForm()) {
   return forms?.p2pkh || null;
 }
 
+/**
+ * Leftover ELEK returns to the published signaling address.
+ * Callers look up that address (and its 1.../be1q sibling), so remaining
+ * credit stays visible. The derived changeAddress is still spent when old
+ * coins sit there; those spends sweep back onto the published key.
+ */
+export function publishedChangeAddress(publishedAddress) {
+  return publishedAddress || null;
+}
+
+/**
+ * Change must stay off the P2FK dust markers. decodeCallSignal treats every
+ * 547/548 output as a payload address, so a dust-valued change output would
+ * append extra bytes after the sender. Those rare leftovers become fee.
+ */
+export function shouldCreateChangeOutput(change, dustAmount) {
+  const amount = Number(change);
+  const dust = Number(dustAmount);
+  if (!Number.isFinite(amount) || !Number.isFinite(dust)) return false;
+  if (amount <= dust) return false;
+  if (amount === 546 || amount === 547 || amount === 548) return false;
+  return true;
+}
+
 const ECPair = ECPairFactory(ecc);
 bitcoin.initEccLib(ecc);
 
@@ -173,7 +197,9 @@ async function fetchRawTx(txid, networkName = 'elektron') {
  *
  * targetAddresses MUST already include the sender as the LAST element.
  * All targetAddresses receive 546-sat dust outputs.
- * Change goes to a deterministic child address (to avoid duplicate output addresses).
+ * Change returns to the published signaling address. Pulse decode only reads
+ * 547/548 outputs, so a larger change output on that same address is ignored.
+ * Existing coins on the derived changeAddress are still fetched and spent.
  *
  * @param {string} wif - The wallet's private key in WIF format
  * @param {string[]} targetAddresses - P2FK addresses (sender is LAST)
@@ -282,7 +308,8 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
   // BUT: If an extra output happens to be exactly dustAmount (546), it would be
   // treated as a P2FK data output and corrupt the decode. So we ensure all extra
   // outputs are > dustAmount.
-  const usedAddresses = new Set([...targetAddresses, changeAddress]);
+  const changeOutputAddress = publishedChangeAddress(senderAddress);
+  const usedAddresses = new Set([...targetAddresses, changeOutputAddress].filter(Boolean));
   const safeExtraOutputs = [];
   for (const out of extraOutputs) {
     if (usedAddresses.has(out.address)) {
@@ -399,15 +426,14 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
     psbt.addOutput({ address: addr, value: BigInt(dustAmount) });
   }
 
-  // Change goes to the derived change address (NOT the sender — avoids duplicate key in indexer)
-  // CRITICAL: Change must NOT be exactly dustAmount (546), or the indexer would treat it
-  // as a P2FK data output and corrupt the decode. If change is exactly 546, bump to 547.
-  let change = selectedTotal - totalOutputs - estimatedFee;
-  if (change === dustAmount) change = dustAmount + 1; // avoid indexer confusion
-  if (change > dustAmount) {
-    psbt.addOutput({ address: changeAddress, value: BigInt(change) });
+  // Change returns to the published address so a caller can see remaining ELEK.
+  // The 547/548 sender dust output stays separate; decode ignores the larger
+  // change output. Keep the value off 546/547/548 so it is never read as payload.
+  const change = selectedTotal - totalOutputs - estimatedFee;
+  if (shouldCreateChangeOutput(change, dustAmount)) {
+    psbt.addOutput({ address: changeOutputAddress, value: BigInt(change) });
   }
-  // If change <= dustAmount (and not equal), it becomes extra miner fee
+  // Dust-sized leftovers become extra miner fee.
 
   // Sign all inputs — use source tag to determine which key pair
   for (let i = 0; i < selectedUtxos.length; i++) {
@@ -428,10 +454,10 @@ export async function buildAndBroadcast(wif, targetAddresses, networkName = 'ele
     rememberSpentOutpoints(spentUtxoIds);
     // Build change output info for chaining sequential transactions
     let changeUtxo = null;
-    if (change > dustAmount) {
+    if (shouldCreateChangeOutput(change, dustAmount)) {
       // Count actual outputs to find change vout
       let changeVout = targetAddresses.length + safeExtraOutputs.length + postPaymentDustAddresses.length + (taxOutput ? 1 : 0);
-      changeUtxo = { txid: result.txid, vout: changeVout, value: change, rawTxHex: txHex, source: 'change' };
+      changeUtxo = { txid: result.txid, vout: changeVout, value: change, rawTxHex: txHex, source: 'main' };
     }
     return { ...result, addressCount: targetAddresses.length, costSats: totalOutputs, platformFee: taxTotal, spentUtxoIds, changeUtxo };
   } catch (err) {

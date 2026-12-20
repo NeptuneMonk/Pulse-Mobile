@@ -17,8 +17,10 @@
  * estimate (30,976 sats). Those meter bands describe the local phone, not
  * whether a remote callee can broadcast ANSW, so they are not the prompt cut.
  *
- * The explorer lookup only sees the contact's signaling address. Elek on
- * their derived change address is invisible here; CALL ANYWAY covers that.
+ * The explorer lookup sees the contact's published signaling address, which
+ * now receives leftover change. Coins still sitting on an older derived
+ * change address stay invisible until that phone spends them; CALL ANYWAY
+ * covers that remainder and a failed lookup.
  */
 
 import { signalEstimates } from './signalLevel';
