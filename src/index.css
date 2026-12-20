@@ -115,6 +115,99 @@ button, input, textarea {
   font-size: 15px;
 }
 
+.republish-banner {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px 12px;
+  border-bottom: 1px solid var(--line);
+  background: #12101c;
+}
+
+.republish-banner-copy {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.republish-banner.is-remind {
+  border-bottom-color: rgba(0, 229, 255, 0.45);
+  box-shadow: inset 3px 0 0 var(--cyan);
+  color: var(--phosphor);
+}
+
+.republish-banner.is-remind .republish-banner-copy {
+  color: #b8f6ff;
+}
+
+.republish-banner.is-urgent {
+  border-bottom-color: rgba(255, 61, 189, 0.5);
+  box-shadow: inset 3px 0 0 #ffb020;
+  background: #1a1420;
+}
+
+.republish-banner.is-urgent .republish-banner-copy {
+  color: #ffd48a;
+}
+
+.republish-banner.is-critical,
+.republish-banner.is-expired {
+  border-bottom-color: rgba(255, 61, 189, 0.7);
+  box-shadow: inset 3px 0 0 #ff4d6d;
+  background: #220f18;
+}
+
+.republish-banner.is-critical .republish-banner-copy,
+.republish-banner.is-expired .republish-banner-copy {
+  color: #ffd0dc;
+}
+
+.tab-icon-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.tab-dot {
+  position: absolute;
+  top: -2px;
+  right: -6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--magenta);
+  box-shadow: 0 0 0 2px #0d0d16;
+}
+
+.prune-countdown {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.prune-countdown-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: #1a1830;
+  overflow: hidden;
+}
+
+.prune-countdown-bar span {
+  display: block;
+  height: 100%;
+  background: var(--cyan);
+}
+
+.prune-countdown.is-urgent .prune-countdown-bar span {
+  background: #ffb020;
+}
+
+.prune-countdown.is-critical .prune-countdown-bar span,
+.prune-countdown.is-expired .prune-countdown-bar span {
+  background: #ff4d6d;
+}
+
 .phone-boot {
   margin: auto;
   padding: 24px;
@@ -758,6 +851,16 @@ button, input, textarea {
 .status-pill.is-unsaved {
   color: var(--amber);
   border-color: rgba(255, 61, 189, 0.55);
+}
+
+a.status-pill,
+.explorer-status-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.explorer-status-link {
+  color: var(--live);
 }
 
 .sync-pill {

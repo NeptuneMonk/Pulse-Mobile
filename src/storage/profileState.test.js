@@ -7,9 +7,12 @@ import {
   profilePublishStatus,
   publishedMetaFromScan,
   sanitizeProfileFields,
+  clearRepublishSnooze,
+  loadRepublishSnoozeUntilMs,
   saveLastContactsBackup,
   saveLastPublished,
   saveProfileDraft,
+  saveRepublishSnoozeUntilMs,
 } from './profileState';
 
 beforeEach(() => {
@@ -40,6 +43,14 @@ test('publish status is device only, unsaved, or published days ago', () => {
   });
   saveProfileDraft({ name: 'Ada', handle: '', bio: '', emoji: '' }, { dirty: false, seq: 1 });
   expect(profilePublishStatus().label).toBe('Published · 2d ago');
+  saveLastPublished({
+    txid: 'ab'.repeat(32),
+    seq: 1,
+    publishedAtMs: Date.now(),
+    publishedBlockHeight: 11,
+    snapshot: { name: 'Ada', handle: '', bio: '', emoji: '' },
+  });
+  expect(profilePublishStatus().label).toBe('Published · just now');
   saveProfileDraft({ name: 'Ada Lovelace', handle: '', bio: '', emoji: '' }, { dirty: true, seq: 1 });
   expect(profilePublishStatus().label).toBe('Unsaved changes');
 });
@@ -76,4 +87,12 @@ test('contacts backup status reports unsaved rows from the local fingerprint', (
     fingerprint: contactsFingerprint(contacts),
   });
   expect(contactsBackupStatus({ contacts }).label).toMatch(/1 backed up · encrypted/);
+});
+
+test('re-publish snooze persists in localStorage until it is cleared', () => {
+  expect(loadRepublishSnoozeUntilMs()).toBe(0);
+  saveRepublishSnoozeUntilMs(1_800_000_000_000);
+  expect(loadRepublishSnoozeUntilMs()).toBe(1_800_000_000_000);
+  clearRepublishSnooze();
+  expect(loadRepublishSnoozeUntilMs()).toBe(0);
 });

@@ -145,6 +145,13 @@ export function explorerAddressUrl(address) {
   return `${origin}/address/${address}`;
 }
 
+/** Human explorer page for a transaction. */
+export function explorerTxUrl(txid) {
+  const api = getMempoolApiBase();
+  const origin = api.replace(/\/api$/, '');
+  return `${origin}/tx/${encodeURIComponent(String(txid || '').trim())}`;
+}
+
 export function formatLeptons(lep) {
   const { unit, atomsPerUnit } = getChainParams();
   const whole = Number(lep || 0) / atomsPerUnit;

@@ -6,6 +6,7 @@ import {
   sanitizeProfileFields,
   saveProfileDraft,
 } from '../storage/profileState';
+import ExplorerTxLink from './ExplorerTxLink';
 
 const PRIVACY_NOTE = 'Public profile info (name, bio, and calling key) is published on-chain so anyone with your short Pulse ID can add you. Even after 137-day pruning, public chain data may be archived.';
 
@@ -84,13 +85,23 @@ export default function MeProfileCard({
           </h2>
           {shown.handle ? <p className="lede" data-testid="profile-handle">{shown.handle}</p> : null}
           {shown.bio ? <p className="lede" data-testid="profile-bio">{shown.bio}</p> : null}
-          <p
-            className={`status-pill is-${status.kind}`}
-            data-testid="profile-status-pill"
-            data-kind={status.kind}
-          >
-            {status.label}
-          </p>
+          {published?.txid && (status.kind === 'pending' || status.kind === 'published') ? (
+            <ExplorerTxLink
+              txid={published.txid}
+              className={`status-pill is-${status.kind}`}
+              testId="profile-status-pill"
+            >
+              {status.label}
+            </ExplorerTxLink>
+          ) : (
+            <p
+              className={`status-pill is-${status.kind}`}
+              data-testid="profile-status-pill"
+              data-kind={status.kind}
+            >
+              {status.label}
+            </p>
+          )}
         </div>
         <button type="button" className="term-btn amber" data-testid="edit-profile" onClick={openEdit}>
           Edit

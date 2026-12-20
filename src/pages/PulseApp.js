@@ -11,6 +11,7 @@ import SignalMeter from '../components/SignalMeter';
 import MeSignalCredit from '../components/MeSignalCredit';
 import MeBackupSync from '../components/MeBackupSync';
 import MeProfileCard from '../components/MeProfileCard';
+import RepublishReminderBanner from '../components/RepublishReminderBanner';
 import AddContactSheet from '../components/AddContactSheet';
 import { loadOrCreateIdentity } from '../storage/keys';
 import { loadSettings, loadGreeting } from '../storage/settings';
@@ -18,12 +19,26 @@ import { addVoicemail, listVoicemails, deleteVoicemail } from '../storage/voicem
 import { addContact, loadContacts, removeContact, toDialerContact } from '../contacts/contacts';
 import { LOOKING_UP_COPY, resolveAddContact } from '../contacts/lookup';
 import {
+  clearRepublishSnooze,
   contactsBackupStatus,
   loadLastContactsBackup,
   loadLastPublished,
   loadProfileDraft,
+  loadRepublishSnoozeUntilMs,
   profilePublishStatus,
+  saveRepublishSnoozeUntilMs,
 } from '../storage/profileState';
+import { fetchTipHeight } from '../protocol/tipHeight';
+import {
+  CONFIRM_POLL_MS,
+  confirmPendingPublishes,
+  publishNeedsConfirmation,
+} from '../phone/confirmPublish';
+import {
+  computeRepublishReminder,
+  reminderCallBusy,
+  snoozeUntilFromStatus,
+} from '../phone/republishReminder';
 import {
   creditNeeded,
   previewBackupFromChain,
@@ -109,6 +124,9 @@ export default function PulseApp() {
   const [syncBusy, setSyncBusy] = useState(false);
   const [addLookup, setAddLookup] = useState({ lookingUp: false, error: '', preview: null });
   const [chainBackupBanner, setChainBackupBanner] = useState(null);
+  const [tipHeight, setTipHeight] = useState(null);
+  const [snoozeUntilMs, setSnoozeUntilMs] = useState(() => loadRepublishSnoozeUntilMs());
+  const [reminderNowMs, setReminderNowMs] = useState(() => Date.now());
   const backupCheckRef = useRef(0);
   const activeCallRef = useRef(null);
   const incomingRef = useRef(null);
@@ -594,11 +612,11 @@ export default function PulseApp() {
     }
   };
 
-  const routeToTopUp = () => {
+  const routeToTopUp = (prompt = 'Needs Signal credit') => {
     setTab('me');
     setPanel('main');
     setOpenTopUp(true);
-    toast.error('Needs Signal credit');
+    toast.error(prompt);
   };
 
   const refreshCredit = async () => {
@@ -770,6 +788,101 @@ export default function PulseApp() {
     return () => window.removeEventListener('hashchange', openFromHash);
   }, [identity]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const refreshTip = async () => {
+      const height = await fetchTipHeight();
+      if (!cancelled && height != null) setTipHeight(height);
+    };
+    refreshTip();
+    const tipTimer = setInterval(refreshTip, 60 * 1000);
+    const clockTimer = setInterval(() => setReminderNowMs(Date.now()), 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(tipTimer);
+      clearInterval(clockTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!identity) return undefined;
+    let cancelled = false;
+    let timer = null;
+    const tick = async () => {
+      const published = loadLastPublished();
+      const backup = loadLastContactsBackup();
+      if (!publishNeedsConfirmation(published) && !publishNeedsConfirmation(backup)) return;
+      try {
+        const result = await confirmPendingPublishes({ identity });
+        if (!cancelled && result.changed) {
+          setPublishedMeta(result.profile);
+          setBackupMeta(result.backup);
+          setReminderNowMs(Date.now());
+        }
+      } catch {
+        /* stay pending until the next poll */
+      }
+      if (
+        !cancelled
+        && (publishNeedsConfirmation(loadLastPublished()) || publishNeedsConfirmation(loadLastContactsBackup()))
+      ) {
+        timer = setTimeout(tick, CONFIRM_POLL_MS);
+      }
+    };
+    tick();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [identity, publishedMeta?.txid, publishedMeta?.pending, publishedMeta?.publishedBlockHeight, backupMeta?.txid, backupMeta?.pending, backupMeta?.publishedBlockHeight]);
+
+  const republishNow = async () => {
+    const balance = await refreshCredit();
+    if (creditNeeded(balance)) {
+      routeToTopUp('Add Signal credit to re-publish your short Pulse ID and contact backup.');
+      return false;
+    }
+    const published = loadLastPublished();
+    const backup = loadLastContactsBackup();
+    if (!published && !backup) return false;
+    setSyncBusy(true);
+    setPublishNotice('Re-publishing…');
+    try {
+      if (published) {
+        await publishProfileOnChain({ identity, profile: loadProfileDraft() });
+      }
+      if (backup) {
+        await publishContactsBackupOnChain({ identity, contacts: loadContacts() });
+      }
+      clearRepublishSnooze();
+      setSnoozeUntilMs(0);
+      refreshLists();
+      setReminderNowMs(Date.now());
+      setPublishNotice('Active for another 137 days');
+      toast.success('Active for another 137 days');
+      return true;
+    } catch (err) {
+      if (err.code === 'insufficient-funds') {
+        routeToTopUp('Add Signal credit to re-publish your short Pulse ID and contact backup.');
+        setPublishNotice('');
+        return false;
+      }
+      setPublishNotice(err.message || 'Could not re-publish');
+      toast.error(err.message || 'Could not re-publish');
+      return false;
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const snoozeReminder = (status) => {
+    const until = snoozeUntilFromStatus(status, Date.now());
+    if (!until) return;
+    saveRepublishSnoozeUntilMs(until);
+    setSnoozeUntilMs(until);
+    setReminderNowMs(Date.now());
+  };
+
   const playVm = (row) => {
     if (!row.blob) return;
     const url = URL.createObjectURL(row.blob);
@@ -809,6 +922,15 @@ export default function PulseApp() {
   };
 
   const showAdd = adding;
+  const callBusy = reminderCallBusy({ activeCall, incoming, balanceChecking, fundingPrompt });
+  const pruneReminder = computeRepublishReminder({
+    published: publishedMeta,
+    backup: backupMeta,
+    currentTipHeight: tipHeight,
+    nowMs: reminderNowMs,
+    snoozeUntilMs,
+    callBusy,
+  });
 
   return (
     <div className="phone-stage">
@@ -919,6 +1041,12 @@ export default function PulseApp() {
               </div>
               <SignalMeter identity={identity} />
             </header>
+            <RepublishReminderBanner
+              reminder={pruneReminder}
+              busy={syncBusy || publishing}
+              onRepublish={republishNow}
+              onSnooze={() => snoozeReminder(pruneReminder)}
+            />
             <main className={`phone-screen${tab === 'dial' ? ' is-dial' : ''}`}>
               {tab === 'contacts' && (
                 <div className="stack">
@@ -1117,6 +1245,7 @@ export default function PulseApp() {
                     publishPreview={publishPreview}
                     restorePreview={restorePreview}
                     restoreNotice={restoreNotice}
+                    pruneReminder={pruneReminder}
                     onNeedCredit={routeToTopUp}
                     onOpenPublish={openPublishUpdates}
                     onConfirmPublish={confirmPublishUpdates}
@@ -1141,7 +1270,12 @@ export default function PulseApp() {
                   <button key={item.id} type="button" aria-current={current ? 'page' : undefined}
                     data-testid={`tab-${item.id}`}
                     onClick={() => setTab(item.id)}>
-                    <Icon size={18} aria-hidden="true" />
+                    <span className="tab-icon-wrap">
+                      <Icon size={18} aria-hidden="true" />
+                      {item.id === 'me' && pruneReminder.showMeDot ? (
+                        <span className="tab-dot" data-testid="me-reminder-dot" aria-label="Re-publish reminder" />
+                      ) : null}
+                    </span>
                     {item.label}
                   </button>
                 );

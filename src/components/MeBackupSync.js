@@ -6,6 +6,7 @@ import {
   loadLastPublished,
   profilePublishStatus,
 } from '../storage/profileState';
+import ExplorerTxLink from './ExplorerTxLink';
 
 export default function MeBackupSync({
   contacts,
@@ -17,6 +18,7 @@ export default function MeBackupSync({
   publishPreview,
   restorePreview,
   restoreNotice,
+  pruneReminder,
   onNeedCredit,
   onOpenPublish,
   onConfirmPublish,
@@ -52,8 +54,40 @@ export default function MeBackupSync({
 
       <div className="backup-row" data-testid="onchain-sync-row">
         <h3 className="backup-row-title">On-chain Sync</h3>
-        <p className="lede" data-testid="sync-profile-status">Profile · {profileStatus.label}</p>
-        <p className="lede" data-testid="sync-contacts-status">Contacts · {contactStatus.label}</p>
+        <p className="lede" data-testid="sync-profile-status">
+          Profile · {published?.txid && (profileStatus.kind === 'pending' || profileStatus.kind === 'published') ? (
+            <ExplorerTxLink txid={published.txid} className="explorer-status-link" testId="sync-profile-status-link">
+              {profileStatus.label}
+            </ExplorerTxLink>
+          ) : profileStatus.label}
+        </p>
+        <p className="lede" data-testid="sync-contacts-status">
+          Contacts · {(backupMeta || loadLastContactsBackup())?.txid ? (
+            <ExplorerTxLink
+              txid={(backupMeta || loadLastContactsBackup()).txid}
+              className="explorer-status-link"
+              testId="sync-contacts-status-link"
+            >
+              {contactStatus.label}
+            </ExplorerTxLink>
+          ) : contactStatus.label}
+        </p>
+        {pruneReminder?.showCountdown ? (
+          <div
+            className={`prune-countdown is-${pruneReminder.stage}`}
+            data-testid="prune-countdown"
+            data-stage={pruneReminder.stage}
+          >
+            <p className="lede" data-testid="prune-countdown-copy">
+              {pruneReminder.stage === 'expired'
+                ? 'On-chain profile and contact backup expired. Re-publish to restore your short Pulse ID.'
+                : `${pruneReminder.remainingDaysLabel} days remaining before network cleanup.`}
+            </p>
+            <div className="prune-countdown-bar" aria-hidden="true">
+              <span style={{ width: `${Math.max(0, Math.min(100, (Number(pruneReminder.remainingDays) / 137) * 100))}%` }} />
+            </div>
+          </div>
+        ) : null}
         <div className="row-actions">
           <button
             type="button"

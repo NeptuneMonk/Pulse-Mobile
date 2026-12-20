@@ -42,6 +42,8 @@ import {
 } from '../phone/callTones';
 import { callStatusCopy } from '../phone/callStatus';
 import { attachRemoteHangupWatch } from '../phone/remoteHangup';
+import { LEFT_SCREEN_WARNING } from '../phone/callVisibility';
+import useLeftScreenWarning from '../phone/useLeftScreenWarning';
 
 /**
  * Stage 2 testing only. Elektron block gaps over the last 600 blocks were
@@ -236,10 +238,9 @@ export default function ActiveCall({
   const [iceNote, setIceNote] = useState('');
   const [endReason, setEndReason] = useState('');
   const [failMessage, setFailMessage] = useState('');
-  const [leftNote, setLeftNote] = useState(false);
-  const hiddenDuringCallRef = useRef(false);
-
   const pcRef = useRef(null);
+  const leftNote = useLeftScreenWarning({ callState, pcRef });
+
   const localStreamRef = useRef(null);
   const remoteAudioRef = useRef(null);
   const localVideoRef = useRef(null);
@@ -1066,20 +1067,6 @@ export default function ActiveCall({
 
   hangUpRef.current = hangUp;
 
-  // Tab visibility warning
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.hidden && callState === 'connected') {
-        hiddenDuringCallRef.current = true;
-        callLog('WARN', 'TAB IN BACKGROUND — CALL MAY DROP');
-      } else if (!document.hidden && hiddenDuringCallRef.current) {
-        setLeftNote(true);
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [callState]);
-
   // Toggle mute
   const toggleMute = useCallback(() => {
     if (localStreamRef.current) {
@@ -1230,6 +1217,7 @@ export default function ActiveCall({
                 {iceNote && callState !== 'ended' ? (
                   <p className="call-detail" data-testid="ice-stuck" role="status">{iceNote}</p>
                 ) : null}
+                {leftNote ? <p className="call-detail" role="status" data-testid="left-screen-warning">{LEFT_SCREEN_WARNING}</p> : null}
               </div>
             </div>
           )}
@@ -1263,7 +1251,7 @@ export default function ActiveCall({
           {iceNote && callState !== 'ended' ? (
             <p className="call-detail" data-testid="ice-stuck" role="status">{iceNote}</p>
           ) : null}
-          {leftNote ? <p className="call-detail" role="status">You left this screen. The call may have dropped.</p> : null}
+          {leftNote ? <p className="call-detail" role="status" data-testid="left-screen-warning">{LEFT_SCREEN_WARNING}</p> : null}
           {isActuallyConnected && (
             <p className="call-clock" data-testid="call-duration">{formatTime(duration)}</p>
           )}
