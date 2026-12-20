@@ -20,6 +20,7 @@ import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
 import { sameAddressKey } from '../signaling/addressFormat';
 import { isCallBusy } from '../signaling/signalGate';
+import { decideIncomingRing, ringPeerAddresses } from '../signaling/callGlare';
 import { addCallRecord, updateCallOutcome, getCallHistory } from '../phone/callHistory';
 import { callLog, stageLog } from '../phone/callDebugLog';
 import { unlockCallAudio } from '../phone/callTones';
@@ -78,6 +79,7 @@ export default function PulseApp() {
   const [scanning, setScanning] = useState(false);
   const activeCallRef = useRef(null);
   const incomingRef = useRef(null);
+  const callConnectedRef = useRef(false);
   const contactsRef = useRef([]);
   const identityRef = useRef(null);
   const recentRef = useRef(new Map());
@@ -176,8 +178,10 @@ export default function PulseApp() {
     if (!identity) return undefined;
     const monitor = createCallMonitor(identity.address, chain.id, async (signal) => {
       if (signal.type !== 'RING') return;
-      const phase = incomingRef.current ? 'ringing' : activeCallRef.current ? 'active' : 'idle';
-      if (isCallBusy(phase)) {
+      const currentCall = activeCallRef.current;
+      const glareWindow = !!(currentCall && !currentCall.isIncoming && !callConnectedRef.current);
+      const phase = incomingRef.current ? 'ringing' : currentCall ? 'active' : 'idle';
+      if (isCallBusy(phase) && !glareWindow) {
         stageLog('MONITOR_TX', { txid: signal.txid, reason: 'busy', type: 'RING' });
         callLog('WARN', `busy — ignoring RING ${signal.txid}`);
         return;
@@ -191,7 +195,7 @@ export default function PulseApp() {
 
       const now = Date.now();
       const last = recentRef.current.get(signal.from);
-      if (last && now - last < 10000) return;
+      if (!glareWindow && last && now - last < 10000) return;
       recentRef.current.set(signal.from, now);
 
       let callerAddr = signal.from;
@@ -237,6 +241,55 @@ export default function PulseApp() {
           hasKeys: !!(callerPKX && callerPKY),
         };
 
+      const liveCall = activeCallRef.current;
+      const liveGlareWindow = !!(liveCall && !liveCall.isIncoming && !callConnectedRef.current);
+      if (liveGlareWindow) {
+        const decision = decideIncomingRing({
+          busy: true,
+          glareWindow: true,
+          myAddress: me.address,
+          outboundPeerAddress: liveCall.contact?.address,
+          callerAddresses: ringPeerAddresses({
+            callerAddress: callerAddr,
+            from: signal.from,
+            inputAddresses: signal.inputAddresses,
+            contactAddress: callerInfo.address,
+          }),
+        });
+        if (decision.action === 'busy') {
+          stageLog('MONITOR_TX', { txid: signal.txid, reason: 'busy', type: 'RING', glare: decision.reason });
+          callLog('WARN', `busy — ignoring RING ${signal.txid}`);
+          return;
+        }
+        if (decision.action === 'glare-keep') {
+          stageLog('GLARE_KEEP', { txid: signal.txid, peer: liveCall.contact?.address || null, role: decision.role });
+          callLog('INFO', `GLARE — keeping outbound call, ignoring RING ${signal.txid}`);
+          return;
+        }
+        if (decision.action === 'glare-yield') {
+          stageLog('GLARE_YIELD', { txid: signal.txid, peer: callerInfo.address, role: decision.role });
+          callLog('INFO', `GLARE — yielding outbound call to answer RING ${signal.txid}`);
+          setActiveCall({
+            ...liveCall,
+            contact: {
+              ...liveCall.contact,
+              ...callerInfo,
+              pkx: callerPKX || callerInfo.pkx || liveCall.contact?.pkx,
+              pky: callerPKY || callerInfo.pky || liveCall.contact?.pky,
+            },
+            isIncoming: true,
+            incomingSignal: signal,
+            answeringMachine: null,
+            glareYield: (liveCall.glareYield || 0) + 1,
+          });
+          return;
+        }
+      } else if (liveCall || incomingRef.current) {
+        stageLog('MONITOR_TX', { txid: signal.txid, reason: 'busy', type: 'RING' });
+        callLog('WARN', `busy — ignoring RING ${signal.txid}`);
+        return;
+      }
+
       const settings = loadSettings();
       if (!settings.accept_calls && !settings.answering_machine_enabled) {
         callLog('INFO', `BLOCKED RING FROM ${callerInfo.urn}`);
@@ -267,6 +320,7 @@ export default function PulseApp() {
           network: chain.id,
         });
         callRecordRef.current = record;
+        callConnectedRef.current = false;
         setActiveCall({
           contact: callerInfo,
           isIncoming: true,
@@ -310,6 +364,7 @@ export default function PulseApp() {
       network: chain.id,
     });
     callRecordRef.current = record;
+    callConnectedRef.current = false;
     setBalanceChecking(null);
     setFundingPrompt(null);
     setActiveCall({
@@ -406,6 +461,7 @@ export default function PulseApp() {
       updateCallOutcome(callRecordRef.current.id, { duration, status });
     }
     callRecordRef.current = null;
+    callConnectedRef.current = false;
     setPreviewCall(null);
     setActiveCall(null);
     refreshLists();
@@ -423,6 +479,7 @@ export default function PulseApp() {
       network: chain.id,
     });
     callRecordRef.current = record;
+    callConnectedRef.current = false;
     setIncoming(null);
     setActiveCall({
       contact: callerInfo,
@@ -558,6 +615,10 @@ export default function PulseApp() {
               callType={activeCall.callType}
               answeringMachine={activeCall.answeringMachine}
               fundRecipientSats={activeCall.fundRecipientSats || 0}
+              glareYield={activeCall.glareYield || 0}
+              onCallPhase={(phase) => {
+                if (phase === 'connected') callConnectedRef.current = true;
+              }}
               onEnd={endCall}
               preview={previewSpec}
             />

@@ -18,9 +18,11 @@ import {
   createCallMonitor,
   decryptCallSignal,
   cleanupCall,
+  closePeerConnection,
   sdpHasVideo,
   ringFundingUtxosForAnswer,
 } from '../signaling/webrtcPhone';
+import { abandonOutboundAttempt } from '../signaling/callGlare';
 import { callLog, stageLog } from '../phone/callDebugLog';
 import {
   addressKind, candidateLineReport, parseCandidateFields, redactAddress, redactIceText, sdpSections, summarizeIceReport, summarizeSdp,
@@ -219,6 +221,8 @@ export default function ActiveCall({
   answeringMachine = null, // { greetingUrl, maxSeconds, onRecorded } — auto-record after connect
   preview = null, // development screenshots only: { state, reason, message }
   fundRecipientSats = 0,
+  glareYield = 0,
+  onCallPhase = null,
 }) {
   const [callState, setCallState] = useState(isIncoming ? 'answering' : 'initiating');
   const [muted, setMuted] = useState(false);
@@ -260,6 +264,14 @@ export default function ActiveCall({
   const hangUpRef = useRef(() => {});
   const audioCtxRef = useRef(null);
   const remoteHangupRef = useRef(null);
+  const callGenRef = useRef(0);
+  const glareYieldHandledRef = useRef(0);
+  const incomingSignalRef = useRef(incomingSignal);
+  const contactRef = useRef(contact);
+  const onCallPhaseRef = useRef(onCallPhase);
+  incomingSignalRef.current = incomingSignal;
+  contactRef.current = contact;
+  onCallPhaseRef.current = onCallPhase;
 
   const startRemoteHangupWatch = (pc) => {
     if (remoteHangupRef.current) remoteHangupRef.current.dispose();
@@ -325,6 +337,7 @@ export default function ActiveCall({
           }
           return 'connected';
         });
+        onCallPhaseRef.current?.('connected');
       } else if (state === 'failed' && connectingRef.current && !wasConnectedRef.current) {
         finishIceFailure(pc);
       } else if (state === 'failed' || state === 'disconnected') {
@@ -492,9 +505,12 @@ export default function ActiveCall({
     const target = contact.urn || contact.address?.slice(0, 12);
     const isVideo = callType === 'video';
     const startedAt = Date.now();
+    const callGen = callGenRef.current;
+    const stale = () => hungUpRef.current || callGenRef.current !== callGen;
     callLog('INFO', '═══════════════════════════════════════');
     callLog('INFO', `OUTGOING ${isVideo ? 'VIDEO' : 'AUDIO'} CALL TO @${target}`, { address: contact.address, network });
     stageLog('CALL_START', { direction: 'outgoing', video: isVideo, peer: contact.address });
+    onCallPhaseRef.current?.('outgoing');
 
     try {
       setPermError(null);
@@ -523,6 +539,14 @@ export default function ActiveCall({
         stageLog('MEDIA_PERMISSION', { ok: false, code: err.code || 'failed', kind: err.kind || 'mic' });
         return;
       }
+      if (stale()) {
+        closePeerConnection(pc);
+        if (!localStreamRef.current) localStreamRef.current = localStream;
+        else if (localStreamRef.current !== localStream) {
+          localStream.getTracks().forEach((track) => { try { track.stop(); } catch { /* already stopped */ } });
+        }
+        return;
+      }
       pcRef.current = pc;
       localStreamRef.current = localStream;
       startRemoteHangupWatch(pc);
@@ -544,6 +568,7 @@ export default function ActiveCall({
       });
       logSdpIce('local-offer', offerSDP);
       logCandidateDiff(offerSDP);
+      if (stale()) return;
 
       // Log ICE candidates for debugging
       const candidateCount = (offerSDP.match(/a=candidate/g) || []).length;
@@ -567,7 +592,7 @@ export default function ActiveCall({
       stageLog('RING_BROADCAST', { ok: true, txid: ringResult?.txid || null, elapsedMs: Date.now() - startedAt });
       const ringTxid = ringResult?.txid || null;
 
-      if (hungUpRef.current) return;
+      if (stale()) return;
       setCallState('waiting');
 
       // ── ANSWER MONITORING ───────────────────────────────────────
@@ -577,6 +602,7 @@ export default function ActiveCall({
         windowSec: RECENT_CONFIRMED_SIGNAL_SEC,
       });
       const monitor = createCallMonitor(userAddress, network, async (signal) => {
+        if (stale()) return;
         const signalAddrs = [signal.from, ...(signal.inputAddresses || [])];
         if (signalAddrs.some((addr) => addr === userAddress || sameAddressKey(addr, userAddress))) return;
         if (signal.type === 'ANSW') {
@@ -668,7 +694,7 @@ export default function ActiveCall({
         ownInputAddresses: [userAddress, getChangeAddress(wif)].filter(Boolean),
       });
       monitorRef.current = monitor;
-      if (hungUpRef.current) {
+      if (stale()) {
         monitor.disconnect();
         monitorRef.current = null;
         return;
@@ -683,6 +709,7 @@ export default function ActiveCall({
           setIceNote('');
           setCallState('connected');
           setConnectionRoute('direct');
+          onCallPhaseRef.current?.('connected');
           callLog('INFO', `DIRECT P2P ${isVideo ? 'VIDEO' : 'AUDIO'} LINK ESTABLISHED`);
           stageLog('WEBRTC_CONNECTED', { connection: s, elapsedMs: Date.now() - startedAt });
           logSelectedPair(pc);
@@ -709,7 +736,7 @@ export default function ActiveCall({
 
       const thisPC = pc;
       noAnswerTimerRef.current = setTimeout(() => {
-        if (hungUpRef.current || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
+        if (stale() || pcRef.current !== thisPC || thisPC.connectionState === 'connected') return;
         callLog('WARN', `NO ANSWER AFTER ${CALLER_NO_ANSWER_MS / 1000} SECONDS`);
         stageLog('CALL_TIMEOUT', { elapsedMs: Date.now() - startedAt, reason: 'no-answer', limitMs: CALLER_NO_ANSWER_MS });
         hangUp('no-answer');
@@ -717,6 +744,7 @@ export default function ActiveCall({
       callTimersRef.current.push(noAnswerTimerRef.current);
 
     } catch (e) {
+      if (stale()) return;
       stageLog('CALL_FAILED', { direction: 'outgoing', error: e.message, elapsedMs: Date.now() - startedAt });
       callLog('ERROR', `OUTGOING CALL FAILED: ${e.message}`);
       setFailMessage(e.message || '');
@@ -726,6 +754,8 @@ export default function ActiveCall({
 
   // ── INCOMING CALL ────────────────────────────────────────────────
   const answerIncomingCall = useCallback(async () => {
+    const incomingSignal = incomingSignalRef.current;
+    const contact = contactRef.current;
     if (!incomingSignal) return;
     if (incomingSignal.txid) {
       const built = claimHandledTx(incomingSignal.txid, 'answer-build', 'answerer');
@@ -745,6 +775,7 @@ export default function ActiveCall({
     callLog('INFO', '═══════════════════════════════════════');
     callLog('INFO', `INCOMING CALL FROM @${caller} VIA ELEKTRON MEMPOOL`, { address: contact.address, network });
     stageLog('CALL_START', { direction: 'incoming', peer: contact.address });
+    onCallPhaseRef.current?.('answering');
 
     try {
       setCallState('answering');
@@ -780,6 +811,7 @@ export default function ActiveCall({
       try {
         const conn = await createMediaConnection({
           video: incomingVideo,
+          existingStream: localStreamRef.current,
           onWaiting: () => setCallState('permission'),
         });
         pc = conn.pc;
@@ -813,6 +845,7 @@ export default function ActiveCall({
           setIceNote('');
           setCallState('connected');
           setConnectionRoute('direct');
+          onCallPhaseRef.current?.('connected');
           callLog('INFO', `DIRECT P2P ${incomingVideo ? 'VIDEO' : 'AUDIO'} LINK ESTABLISHED`);
           stageLog('WEBRTC_CONNECTED', { connection: s, elapsedMs: Date.now() - startedAt });
           logSelectedPair(pc);
@@ -955,6 +988,49 @@ export default function ActiveCall({
     if (isIncoming) answerIncomingCall();
     else initiateOutgoingCall();
   }, []);
+
+  // Glare: abandon the outbound attempt and answer the winning RING in place.
+  useEffect(() => {
+    if (!glareYield || glareYieldHandledRef.current === glareYield) return;
+    if (!incomingSignalRef.current || hungUpRef.current) return;
+    glareYieldHandledRef.current = glareYield;
+    if (remoteHangupRef.current) {
+      remoteHangupRef.current.dispose();
+      remoteHangupRef.current = null;
+    }
+    const session = {
+      generation: callGenRef.current,
+      timers: callTimersRef.current,
+      noAnswerTimer: noAnswerTimerRef.current,
+      monitor: monitorRef.current,
+      pc: pcRef.current,
+      localStream: localStreamRef.current,
+      answerApplied: answerAppliedRef.current,
+      connecting: connectingRef.current,
+      wasConnected: wasConnectedRef.current,
+    };
+    abandonOutboundAttempt(session);
+    callGenRef.current = session.generation;
+    callTimersRef.current = session.timers;
+    noAnswerTimerRef.current = session.noAnswerTimer;
+    monitorRef.current = session.monitor;
+    pcRef.current = session.pc;
+    answerAppliedRef.current = session.answerApplied;
+    connectingRef.current = session.connecting;
+    wasConnectedRef.current = session.wasConnected;
+    iceFailedRef.current = false;
+    relaySeenRef.current = false;
+    reportedWaitRef.current = '';
+    setIceNote('');
+    setFailMessage('');
+    setCallState('answering');
+    stageLog('GLARE_YIELD', {
+      txid: incomingSignalRef.current?.txid || null,
+      peer: contactRef.current?.address || null,
+    });
+    callLog('INFO', 'GLARE — yielding outbound call and answering incoming RING');
+    answerIncomingCall();
+  }, [glareYield, answerIncomingCall]);
 
   // Hang up
   const hangUp = useCallback((reason = 'user') => {
