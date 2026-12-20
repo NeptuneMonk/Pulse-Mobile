@@ -46,7 +46,6 @@ export default function PhoneDialer({
   const [calling, setCalling] = useState(false);
   const [callState, setCallState] = useState('idle'); // idle, checking, ringing, connected, busy, answering_machine, vm_greeting, vm_recording, vm_sending, vm_sent
   const [recipientSettings, setRecipientSettings] = useState(null);
-  const searchRef = useRef(null);
 
   // Voicemail recording
   const [, setVmRecording] = useState(false);
@@ -68,11 +67,6 @@ export default function PhoneDialer({
       .then(() => { setMicAvailable(true); setMicPhase('granted'); })
       .catch((err) => { setMicAvailable(false); setMicError(err); setMicPhase('error'); });
   }, [isOpen, micAttempt]);
-
-  // Focus search on open
-  useEffect(() => {
-    if (isOpen) setTimeout(() => searchRef.current?.focus(), 200);
-  }, [isOpen]);
 
   // Filter contacts
   const filtered = useMemo(() => {
@@ -404,7 +398,6 @@ export default function PhoneDialer({
               <div className="flex items-center gap-2 border-b border-green-900/30 pb-2">
                 <FiSearch size={12} className="text-green-700/50" />
                 <input
-                  ref={searchRef}
                   type="text"
                   value={search}
                   onChange={e => setSearch(e.target.value)}
