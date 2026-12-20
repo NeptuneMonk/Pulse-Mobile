@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import {
   RING_DUST,
   attachRingFunding,
@@ -12,6 +13,8 @@ import {
 const ME = '1AmTXWi4NQT9iqoaBMicZLrVNeSeoeoxXD';
 const OTHER = '1GGXvLGmBvuRRPPD7JUFs4pWrznnP5SJPg';
 const TXID = 'aff45b966c58799150403591a7690898789b9afda1d12c363ff4614b3e9312c4';
+const P2PKH = '1C6Rc3w25VHud3dLDamutaqfKWqhrLRTaD';
+const P2WPKH = 'be1q0xcqpzrky6eff2g52qdye53xkk9jxkvr6p27vz';
 
 function ringTx(extra = []) {
   return {
@@ -70,6 +73,29 @@ test('synthetic UTXOs are dropped when the explorer already lists the same outpo
   expect(dedupeSyntheticUtxos([], [...synthetic, ...synthetic])).toEqual(synthetic);
   const other = [{ txid: TXID, vout: 1, value: 547 }];
   expect(dedupeSyntheticUtxos(other, synthetic)).toEqual(synthetic);
+});
+
+test('a be1q funding output is recognized for the matching 1 address', () => {
+  const tx = {
+    txid: TXID,
+    hex: '00ccdd',
+    vout: [
+      { scriptpubkey_address: OTHER, value: RING_DUST },
+      { scriptpubkey_address: P2PKH, value: RING_DUST },
+      { scriptpubkey_address: P2WPKH, value: 100000 },
+    ],
+  };
+  expect(findSpendableRingOutputs(tx, P2PKH)).toEqual([{ txid: TXID, vout: 2, value: 100000 }]);
+  expect(findSpendableRingOutputs(tx, P2WPKH)).toEqual([{ txid: TXID, vout: 2, value: 100000 }]);
+  const signal = attachRingFunding({ type: 'RING', txid: TXID }, tx, P2PKH);
+  expect(signal.fundingOutputs).toEqual([{ txid: TXID, vout: 2, value: 100000 }]);
+  expect(toSyntheticUtxos(signal.fundingOutputs, signal.rawTxHex)[0]).toMatchObject({
+    txid: TXID,
+    vout: 2,
+    value: 100000,
+    source: 'main',
+    rawTxHex: '00ccdd',
+  });
 });
 
 test('resolveRingFundingUtxos fetches hex when the address poll had none', async () => {

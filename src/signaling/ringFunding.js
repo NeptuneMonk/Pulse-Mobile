@@ -6,9 +6,11 @@
  * 547/548 markers; this module only finds the extra spendable payment so the
  * callee can spend it in the ANSW transaction before the RING confirms.
  *
- * RING_DUST matches webrtcPhone.js. It is repeated here so Jest can load this
- * helper without pulling bitcoinjs-lib through the call engine.
+ * RING_DUST matches webrtcPhone.js. Output matching uses sameAddressKey so a
+ * payment to either the 1... or be1q form of our key is spendable.
  */
+
+import { sameAddressKey } from './addressFormat';
 
 export const RING_DUST = 547;
 export const ANSW_DUST = 548;
@@ -33,7 +35,7 @@ export function findSpendableRingOutputs(tx, myAddress) {
   if (!tx?.txid || !myAddress) return [];
   const found = [];
   (tx.vout || []).forEach((out, vout) => {
-    if (out?.scriptpubkey_address !== myAddress) return;
+    if (!sameAddressKey(out?.scriptpubkey_address, myAddress)) return;
     const value = Number(out.value);
     if (!Number.isFinite(value) || value <= RING_DUST) return;
     found.push({
@@ -93,8 +95,9 @@ export function attachRingFunding(signal, tx, myAddress) {
  * RING arrived as raw mempool hex; otherwise fetches hex by txid.
  */
 export async function resolveRingFundingUtxos(signal, myAddress, deps = {}) {
-  void myAddress;
-  const outputs = signal?.fundingOutputs || [];
+  const attached = signal?.fundingOutputs || [];
+  const rescanned = signal?.tx ? findSpendableRingOutputs(signal.tx, myAddress) : [];
+  const outputs = attached.length ? attached : rescanned;
   if (!outputs.length) return [];
   let hex = signal.rawTxHex || null;
   if (!hex && signal.txid && typeof deps.getRawTx === 'function') {

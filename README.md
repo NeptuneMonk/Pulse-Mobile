@@ -53,7 +53,7 @@ Caller:
 1. Open the microphone (and camera, for video) through `requestUserMedia`.
 2. Create a WebRTC offer and wait briefly for ICE candidates to gather into the SDP.
 3. Compress the SDP, encrypt it to the recipient's public key (ECIES), wrap it as a P2FK private message.
-4. Before ringing, look up the contact's signaling-address balance. If it is below the answer threshold (50,000 sats audio / 100,000 sats video), ask whether to send Elek with the call. A slow or failed explorer lookup does not block the call.
+4. Before ringing, look up the contact's signaling-key balance across both the `1...` and `be1q` forms. If it is below the answer threshold (50,000 sats audio / 100,000 sats video), ask whether to send Elek with the call. A slow or failed explorer lookup does not block the call.
 5. Broadcast a transaction whose dust outputs are **547 leptons**. The payload starts with `RING:` and includes the caller's address and encryption key. An optional funding payment to the recipient is a separate output above 547.
 
 Recipient:

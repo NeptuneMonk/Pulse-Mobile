@@ -25,6 +25,7 @@ import CallDebugPanel from '../components/CallDebugPanel';
 import { getChainParams } from '../config/chain';
 import { APP_NAME } from '../config/brand';
 import { getBalance } from '../signaling/chainExplorer';
+import { getBalanceForKey } from '../signaling/addressBalance';
 import {
   BALANCE_CHECK_TIMEOUT_MS,
   needsCalleeFundingPrompt,
@@ -329,10 +330,12 @@ export default function PulseApp() {
     setFundingPrompt(null);
     setBalanceChecking({ contact, callType });
 
+    const lookupBalance = (form) => getBalance(form, { timeout: BALANCE_CHECK_TIMEOUT_MS });
+
     let contactTotal = null;
     try {
       const contactBalance = await withTimeout(
-        getBalance(contact.address, { timeout: BALANCE_CHECK_TIMEOUT_MS }),
+        getBalanceForKey(contact.address, lookupBalance),
         BALANCE_CHECK_TIMEOUT_MS,
         'Callee balance lookup timed out',
       );
@@ -360,9 +363,9 @@ export default function PulseApp() {
       try {
         const [main, change] = await withTimeout(
           Promise.all([
-            getBalance(me.address, { timeout: BALANCE_CHECK_TIMEOUT_MS }),
+            getBalanceForKey(me.address, lookupBalance),
             me.changeAddress
-              ? getBalance(me.changeAddress, { timeout: BALANCE_CHECK_TIMEOUT_MS })
+              ? getBalanceForKey(me.changeAddress, lookupBalance)
               : Promise.resolve({ total: 0 }),
           ]),
           BALANCE_CHECK_TIMEOUT_MS,

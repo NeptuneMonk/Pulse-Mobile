@@ -1,7 +1,6 @@
 /**
  * RING decode with an extra funding output, plus broadcastRing extraOutputs.
- * Jest cannot load bitcoinjs-lib (valibot ESM), so this runs under Node like
- * scripts/check-tx-hex.cjs and still uses the app's decodeCallSignal.
+ * Runs under Node like scripts/check-tx-hex.cjs and uses decodeCallSignal.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -126,5 +125,31 @@ assert.deepStrictEqual(
 const dustOnly = fundedTx.vout.filter((out) => out.value === 547 && out.scriptpubkey_address);
 assert.ok(dustOnly.length >= 3, 'P2FK payload still lives in 547-sat outputs');
 assert.ok(!dustOnly.some((out) => out.value === 100000));
+
+const network = getBitcoinjsNetwork();
+const beRecipient = ECPair.makeRandom({ network });
+const beRecipientP2pkh = bitcoin.payments.p2pkh({
+  pubkey: Buffer.from(beRecipient.publicKey),
+  network,
+}).address;
+const beRecipientP2wpkh = bitcoin.payments.p2wpkh({
+  pubkey: Buffer.from(beRecipient.publicKey),
+  network,
+}).address;
+const beTx = new bitcoin.Transaction();
+beTx.addInput(Buffer.alloc(32, 0x22), 0);
+const beData = encodePayloadToAddresses(Buffer.from('SEC:1:X', 'utf8'), getP2fkVersionByte());
+for (const address of [...beData, beRecipientP2pkh]) {
+  beTx.addOutput(bitcoin.address.toOutputScript(address, network), 547n);
+}
+beTx.addOutput(bitcoin.address.toOutputScript(beRecipientP2wpkh, network), 100000n);
+const beHex = beTx.toHex();
+const beDecoded = txFromHex(beHex, beTx.getId());
+beDecoded.hex = beHex;
+assert.ok(decodeCallSignal(beDecoded, beRecipientP2pkh, null), 'RING still decodes when funding pays be1q');
+const beFunding = findSpendableRingOutputs(beDecoded, beRecipientP2pkh);
+assert.strictEqual(beFunding.length, 1, 'be1q funding output must match the 1 address key');
+assert.strictEqual(beFunding[0].value, 100000);
+assert.deepStrictEqual(findSpendableRingOutputs(beDecoded, beRecipientP2wpkh), beFunding);
 
 console.log('check-ring-funding ok');
