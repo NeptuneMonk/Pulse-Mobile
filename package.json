@@ -3,7 +3,7 @@
   "productName": "Pulse Mobile",
   "version": "0.1.0",
   "private": true,
-  "homepage": "https://neptunemonk.github.io/Pulse-Mobile",
+  "homepage": "https://pulsemobile.app",
   "description": "Encrypted peer-to-peer voice and video. Call setup is signaled through the Elektron mempool.",
   "dependencies": {
     "@bitcoin-js/tiny-secp256k1-asmjs": "2.2.4",
