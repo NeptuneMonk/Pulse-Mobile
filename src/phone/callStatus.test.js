@@ -40,6 +40,11 @@ test('no answer and a hang-up are Ended, and other failures stay Failed', () => 
     detail: 'No answer.',
   });
   expect(callStatusCopy({ callState: 'ended', reason: 'user' }).title).toBe('Ended');
+  expect(callStatusCopy({ callState: 'ended', reason: 'remote-hangup' })).toEqual({
+    title: 'Ended',
+    detail: 'Call ended.',
+  });
+  expect(callStatusCopy({ callState: 'ended', reason: 'remote-disconnected' }).title).toBe('Ended');
   expect(callStatusCopy({ callState: 'ended', reason: 'outgoing-failed', message: 'Broadcast failed: dust' }).title).toBe('Failed');
 });
 

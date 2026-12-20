@@ -44,6 +44,8 @@ function endedCopy(reason, message, iceNote) {
     };
   }
   if (reason === 'no-answer') return { title: 'Ended', detail: 'No answer.' };
-  if (reason === 'user' || reason === 'dismissed') return { title: 'Ended', detail: 'Call ended.' };
+  if (reason === 'user' || reason === 'dismissed' || reason === 'remote-hangup' || reason === 'remote-disconnected') {
+    return { title: 'Ended', detail: 'Call ended.' };
+  }
   return { title: 'Failed', detail: 'The call did not connect.' };
 }

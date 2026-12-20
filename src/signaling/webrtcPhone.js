@@ -882,6 +882,8 @@ export function closePeerConnection(pc) {
 
 /**
  * Clean up a peer connection and all associated resources.
+ * Stopping tracks and closing the peer connection is the hangup signal the
+ * remote side can observe. There is no separate bye message on the wire.
  */
 export function cleanupCall(pc, localStream) {
   if (localStream) {
