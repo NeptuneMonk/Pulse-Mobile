@@ -15,6 +15,7 @@ import { decodePulseId, pulseIdFailure, pulseIdFailureMessage } from '../contact
 import PulseIdCard from '../components/PulseIdCard';
 import QrScanner from '../components/QrScanner';
 import { createCallMonitor, decryptCallSignal } from '../signaling/webrtcPhone';
+import { sameAddressKey } from '../signaling/addressFormat';
 import { isCallBusy } from '../signaling/signalGate';
 import { addCallRecord, updateCallOutcome, getCallHistory } from '../phone/callHistory';
 import { callLog, stageLog } from '../phone/callDebugLog';
@@ -142,7 +143,7 @@ export default function PulseApp() {
     const list = contactsRef.current;
     for (const addr of addresses) {
       if (!addr) continue;
-      const hit = list.find((c) => c.address === addr);
+      const hit = list.find((c) => c.address === addr || sameAddressKey(c.address, addr));
       if (hit) return hit;
     }
     return null;
@@ -161,9 +162,9 @@ export default function PulseApp() {
       stageLog('RING_OBSERVED', { txid: signal.txid, from: signal.from, dust: signal.dustValue });
       const me = identityRef.current;
       if (!me) return;
-      const own = new Set([me.address, me.changeAddress].filter(Boolean));
+      const own = [me.address, me.changeAddress].filter(Boolean);
       const signalAddresses = [signal.from, ...(signal.inputAddresses || [])];
-      if (signalAddresses.some((addr) => own.has(addr))) return;
+      if (signalAddresses.some((addr) => own.some((mine) => addr === mine || sameAddressKey(addr, mine)))) return;
 
       const now = Date.now();
       const last = recentRef.current.get(signal.from);
@@ -417,7 +418,7 @@ export default function PulseApp() {
     : (TABS.find((item) => item.id === tab)?.label || 'Contacts').toUpperCase();
 
   const callBack = (row) => {
-    const known = contacts.find((c) => c.address === row.contactAddress);
+    const known = contacts.find((c) => c.address === row.contactAddress || sameAddressKey(c.address, row.contactAddress));
     if (!known) {
       toast.error('Save this person as a contact before calling back');
       return;

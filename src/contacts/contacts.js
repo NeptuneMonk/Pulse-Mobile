@@ -2,7 +2,15 @@
  * Phase 1 contacts: name, address, encryption public key (pkx/pky), optional avatar.
  * Stored only in this browser as recent Pulse IDs.
  */
+import { normalizeAddress, sameAddressKey } from '../signaling/addressFormat';
+
 const STORAGE_KEY = 'pulse_contacts';
+
+function sameContact(left, right) {
+  if (!left || !right) return false;
+  if (normalizeAddress(left) === normalizeAddress(right)) return true;
+  return sameAddressKey(left, right);
+}
 
 export function loadContacts() {
   try {
@@ -19,11 +27,12 @@ function save(rows) {
 }
 
 export function addContact({ name, address, pkx, pky, avatar, handle, note, emoji }) {
-  const rows = loadContacts().filter((c) => c.address !== address);
+  const stored = normalizeAddress(address);
+  const rows = loadContacts().filter((c) => !sameContact(c.address, stored));
   const contact = {
     id: `c_${Date.now().toString(36)}`,
-    name: (name || '').trim() || `${address.slice(0, 8)}…`,
-    address: address.trim(),
+    name: (name || '').trim() || `${stored.slice(0, 8)}…`,
+    address: stored,
     pkx: (pkx || '').trim().toLowerCase(),
     pky: (pky || '').trim().toLowerCase(),
     handle: (handle || '').trim().slice(0, 24),
@@ -38,7 +47,7 @@ export function addContact({ name, address, pkx, pky, avatar, handle, note, emoj
 }
 
 export function removeContact(address) {
-  save(loadContacts().filter((c) => c.address !== address));
+  save(loadContacts().filter((c) => !sameContact(c.address, address)));
 }
 
 /** Shape PhoneDialer already understands (urn / image / hasKeys). */

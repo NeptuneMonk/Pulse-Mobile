@@ -30,6 +30,7 @@ import { permissionMessage } from '../phone/mediaPermissions';
 import { getChangeAddress } from '../signaling/txBuilder';
 import { loadSettings, RECENT_CONFIRMED_SIGNAL_SEC } from '../storage/settings';
 import { claimHandledTx } from '../signaling/signalGate';
+import { sameAddressKey } from '../signaling/addressFormat';
 import { fullscreenSupported, isFullscreen as fullscreenActive, enterFullscreen, exitFullscreen } from '../phone/fullscreen';
 import {
   startDialingTone, stopDialingTone,
@@ -561,7 +562,7 @@ export default function ActiveCall({
       });
       const monitor = createCallMonitor(userAddress, network, async (signal) => {
         const signalAddrs = [signal.from, ...(signal.inputAddresses || [])];
-        if (signalAddrs.includes(userAddress)) return;
+        if (signalAddrs.some((addr) => addr === userAddress || sameAddressKey(addr, userAddress))) return;
         if (signal.type === 'ANSW') {
           if (hungUpRef.current) {
             stageLog('MONITOR_TX', { txid: signal.txid, type: 'ANSW', reason: 'stale' });

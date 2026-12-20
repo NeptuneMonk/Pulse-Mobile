@@ -12,6 +12,14 @@
  */
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '../crypto/ecies';
+import { sameAddressKey } from './addressFormat';
+
+/** Exact string match, or the same hash160 in `1...` and `be1q...` form. */
+function addressesMatch(left, right) {
+  if (!left || !right) return false;
+  if (left === right) return true;
+  return sameAddressKey(left, right);
+}
 
 export const CALL_AUTH_STRICT = false;
 /** 120s. The proven cross-network answer arrived 18.7s after the ring. */
@@ -133,8 +141,7 @@ export function judgeCall(input) {
     return { ok: true, legacy: true, reason: 'missing-signature' };
   }
   if (kind === 'RING') {
-    const sameAddress = input.signerAddress && input.claimedAddress
-      && input.signerAddress === input.claimedAddress;
+    const sameAddress = addressesMatch(input.signerAddress, input.claimedAddress);
     const sameX = !input.claimedPkx || !input.signerPkx
       || input.claimedPkx.toLowerCase() === input.signerPkx.toLowerCase();
     const sameY = !input.claimedPky || !input.signerPky
@@ -142,7 +149,7 @@ export function judgeCall(input) {
     if (!sameAddress || !sameX || !sameY) return reject('wrong-signer');
   }
   if (kind === 'ANSW') {
-    if (!input.dialedAddress || input.signerAddress !== input.dialedAddress) return reject('wrong-signer');
+    if (!addressesMatch(input.signerAddress, input.dialedAddress)) return reject('wrong-signer');
     if (input.callId && input.expectedCallId && input.callId !== input.expectedCallId) return reject('stale-call');
     if (!input.callId && CALL_AUTH_STRICT) return reject('missing-call-id');
   }

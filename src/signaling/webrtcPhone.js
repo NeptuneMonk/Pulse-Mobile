@@ -30,6 +30,8 @@ import {
   callStamp, judgeCall, payloadHash, persistedSeenCalls, readCallId, splitCallSalt, timestampFromSalt,
 } from './callAuth';
 import { buildPrivateMessageTransaction, recoverSignedPayload, splitSignedPayload } from './p2fk';
+import { addressForms, sameAddressKey } from './addressFormat';
+import { getBitcoinjsNetwork } from '../config/chain';
 
 const RING_DUST = 547;   // Dust (leptons) for RING (offer)
 const ANSW_DUST = 548;   // Dust (leptons) for ANSWER
@@ -221,7 +223,7 @@ export function decodeCallSignal(tx, myAddress, privateKey) {
   const dustOutputs = tx.vout.filter(
     out => out.value === dustValue && out.scriptpubkey_address
   );
-  const isForMe = dustOutputs.some(o => o.scriptpubkey_address === myAddress);
+  const isForMe = dustOutputs.some(o => sameAddressKey(o.scriptpubkey_address, myAddress));
   if (!isForMe) return null;
 
   // Sender: check transaction inputs first (most reliable), fall back to dust outputs
@@ -339,6 +341,9 @@ export async function decryptCallSignal(signal, privateKey, context = {}) {
   const timestampMs = timestampFromSalt(salted.salt);
   const sdp = decompressSDP(compressedSDP);
   const callId = readCallId(sdp);
+  // recoverSignedPayload returns the signer's P2PKH address. judgeCall
+  // accepts that signer when the claimed or dialed address is the be1q
+  // form of the same hash160.
   const decision = judgeCall({
     kind: prefix,
     signaturePresent: !!signed,
@@ -370,10 +375,13 @@ export async function decryptCallSignal(signal, privateKey, context = {}) {
 }
 
 /**
- * Helper: decode Base58Check addresses to raw byte payloads.
+ * Decode P2FK dust addresses to raw byte payloads.
+ * Chunks stay Base58Check. A Bech32 fallback is accepted only for witness
+ * version 0 with a 20-byte program, so a 32-byte program cannot inject bytes.
  */
-function decodeAddressPayloads(addresses) {
+export function decodeAddressPayloads(addresses) {
   const buffers = [];
+  const hrp = getBitcoinjsNetwork().bech32;
   for (const addr of addresses) {
     try {
       const decoded = bitcoin.address.fromBase58Check(addr);
@@ -381,7 +389,9 @@ function decodeAddressPayloads(addresses) {
     } catch {
       try {
         const decoded = bitcoin.address.fromBech32(addr);
-        buffers.push(Buffer.from(decoded.data));
+        if (decoded.prefix === hrp && decoded.version === 0 && decoded.data && decoded.data.length === 20) {
+          buffers.push(Buffer.from(decoded.data));
+        }
       } catch { /* skip */ }
     }
   }
@@ -396,7 +406,7 @@ const MEMPOOL_TX_FETCH_CAP = 20;
 function outputValueToUs(tx, myAddress) {
   let sum = 0;
   for (const out of tx?.vout || []) {
-    if (out?.scriptpubkey_address === myAddress) sum += Number(out.value) || 0;
+    if (sameAddressKey(out?.scriptpubkey_address, myAddress)) sum += Number(out.value) || 0;
   }
   return sum;
 }
@@ -412,13 +422,13 @@ function txInputAddresses(tx) {
  */
 function isSelfSentTx(tx, myAddress, ownInputAddresses) {
   if (isOutboundTxid(tx?.txid)) return true;
-  const own = new Set([myAddress, ...(ownInputAddresses || [])].filter(Boolean));
-  return txInputAddresses(tx).some((addr) => own.has(addr));
+  const own = [myAddress, ...(ownInputAddresses || [])].filter(Boolean);
+  return txInputAddresses(tx).some((addr) => own.some((mine) => sameAddressKey(addr, mine)));
 }
 
 function paysUsSignalDust(tx, myAddress) {
   return (tx?.vout || []).some((out) => (
-    out?.scriptpubkey_address === myAddress
+    sameAddressKey(out?.scriptpubkey_address, myAddress)
     && (out.value === RING_DUST || out.value === ANSW_DUST)
   ));
 }
@@ -624,7 +634,9 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
     try {
       ws = new WebSocket(wsUrl);
       ws.onopen = () => {
-        ws.send(JSON.stringify({ 'track-address': myAddress }));
+        for (const watched of addressForms(myAddress)) {
+          ws.send(JSON.stringify({ 'track-address': watched }));
+        }
       };
       ws.onmessage = (evt) => {
         try {
@@ -645,27 +657,46 @@ export function createCallMonitor(myAddress, network, onSignal, options = {}) {
 
   const poll = async () => {
     if (!alive) return;
-    const endpoint = addressTxsUrl(myAddress);
+    const watched = addressForms(myAddress);
+    const endpoint = addressTxsUrl(watched[0] || myAddress);
     let http = 0;
     let txCount = 0;
     let newTxids = 0;
     let alreadySeen = 0;
     let error = null;
     try {
-      const res = await fetch(endpoint, { signal: AbortSignal.timeout(8000) });
-      http = res.status;
-      if (res.ok) {
-        const body = await res.json();
-        if (!Array.isArray(body)) {
-          error = 'response was not a tx list';
+      const seenIds = new Set();
+      const txs = [];
+      for (let i = 0; i < watched.length; i += 1) {
+        const url = addressTxsUrl(watched[i]);
+        try {
+          const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+          if (i === 0) http = res.status;
+          if (!res.ok) {
+            if (i === 0) error = `HTTP ${res.status}`;
+            continue;
+          }
+          const body = await res.json();
+          if (!Array.isArray(body)) {
+            if (i === 0) error = 'response was not a tx list';
+            continue;
+          }
+          for (const tx of body) {
+            if (!tx?.txid || seenIds.has(tx.txid)) continue;
+            seenIds.add(tx.txid);
+            txs.push(tx);
+          }
+        } catch (e) {
+          // The be1q form is optional. A failed companion lookup must not
+          // hide transactions already returned for the generated address.
+          if (i === 0) throw e;
         }
-        const txs = Array.isArray(body) ? body : [];
-        txCount = txs.length;
-        for (const tx of txs) {
-          const kind = considerTx(tx, 'address-poll');
-          if (kind === 'new') newTxids += 1;
-          else if (kind === 'already-handled') alreadySeen += 1;
-        }
+      }
+      txCount = txs.length;
+      for (const tx of txs) {
+        const kind = considerTx(tx, 'address-poll');
+        if (kind === 'new') newTxids += 1;
+        else if (kind === 'already-handled') alreadySeen += 1;
       }
     } catch (e) {
       error = e?.message || 'fetch failed';
