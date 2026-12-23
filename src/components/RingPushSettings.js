@@ -108,9 +108,7 @@ export default function RingPushSettings({ address }) {
         </button>
       </div>
       <p className="text-xs font-mono text-green-200/80 mt-2">
-        Enabling sends your public Elektron address to the Pulse push relay
-        (pulse-ring-push.nbobby79.workers.dev) so this phone can buzz for incoming 547 rings
-        while the browser is closed. The relay never sees who called or decrypts call data.
+        Enabling sends your public Elektron address to the Pulse push relay so this phone can buzz for incoming 547 rings while the browser is closed. The relay never sees who called or decrypts call data.
       </p>
       <p className="text-xs font-mono text-green-200/70 mt-2" data-testid="ring-push-hint">
         {statusCopy({ iosHint, supported, permission, enabled })}
