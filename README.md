@@ -47,6 +47,7 @@ Elektron mempool  ->  encrypted P2FK signal  ->  WebRTC  ->  voice / video
 | On-chain records | `src/protocol/` | `PLSP` profiles, `PLSB` backups, `OP_RETURN` framing |
 | Publish and reminder | `src/phone/chainPublish.js`, `src/phone/republishReminder.js` | Explicit profile and backup publish; 90-day re-publish reminder |
 | Keys and settings | `src/storage/` | Browser storage, plus last-publish metadata for the reminder |
+| Background ring push | `src/push/ringPush.js`, `public/sw.js`, `cloudflare/pulse-ring-push/` | Opt-in Web Push so a closed phone can buzz for a 547 RING |
 
 There is no application server. The browser talks to the public Elektron explorer, to STUN/TURN, and to the other peer.
 
@@ -176,6 +177,8 @@ Publishing is optional and explicit. Me can Save & Publish a signed `PLSP` profi
 
 `OP_RETURN` records leave the chain when Elektron prunes history at 197,280 blocks (~137 days). After 90 days Pulse shows a re-publish reminder. The first reminder can be snoozed for 5 days (`src/protocol/pruneStatus.js`, `src/phone/republishReminder.js`).
 
+Background ring notifications are off by default. Settings can opt in to Web Push through the Cloudflare Worker at `https://pulse-ring-push.nbobby79.workers.dev`. Enabling it sends this phone's public Elektron address and a browser push subscription to that relay so a 547 RING can buzz the device while the browser is closed. The relay never sees who called and never decrypts call data. iPhone needs Add to Home Screen before Web Push can run. Worker source lives in `cloudflare/pulse-ring-push/`.
+
 Call settings (accept calls, answering machine, greeting, status text) are local too. The old Cthulhu API that published those settings is gone. The recipient's own app enforces them when a RING arrives:
 
 - Accept calls on: show the incoming-call alert.
@@ -186,7 +189,7 @@ The dialer's "leave a voicemail" button records audio on the caller's device onl
 
 ## Mobile and a future store build
 
-The UI is a single column on a phone, with safe-area padding and touch-friendly call buttons. `public/manifest.json` is a standalone web app manifest (name Pulse Mobile, short name Pulse). Camera and microphone prompts go through `src/phone/mediaPermissions.js` only. Fullscreen is optional and does nothing on webviews that lack the Fullscreen API.
+The UI is a single column on a phone, with safe-area padding and touch-friendly call buttons. `public/manifest.json` is a standalone web app manifest (name Pulse Mobile, short name Pulse). `public/sw.js` handles Web Push ring alerts only and does not precache app bundles. Camera and microphone prompts go through `src/phone/mediaPermissions.js` only. Fullscreen is optional and does nothing on webviews that lack the Fullscreen API.
 
 A native wrapper such as Capacitor is not included. The app is a static build and does not depend on Node, Electron, or a desktop-only browser API.
 
