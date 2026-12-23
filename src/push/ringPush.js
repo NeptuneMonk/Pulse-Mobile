@@ -69,6 +69,23 @@ export function getPushPermission() {
   return win.Notification.permission || 'default';
 }
 
+/**
+ * Start the browser permission prompt in the same turn as the tap.
+ * Mobile Chrome drops the user-activation token after any await, including
+ * service worker registration and fetch.
+ */
+export function beginRingPushPermissionRequest() {
+  const win = getWindow();
+  if (!win || !win.Notification) {
+    return Promise.resolve(getPushPermission());
+  }
+  const current = win.Notification.permission || 'default';
+  if (current !== 'default' || typeof win.Notification.requestPermission !== 'function') {
+    return Promise.resolve(current);
+  }
+  return Promise.resolve(win.Notification.requestPermission());
+}
+
 function readState() {
   try {
     const raw = JSON.parse(localStorage.getItem(RING_PUSH_STORAGE_KEY) || 'null');
@@ -180,7 +197,7 @@ async function subscribeBrowser(registration, vapidPublicKey) {
   });
 }
 
-export async function enableRingPush(address) {
+export async function enableRingPush(address, { permissionPromise } = {}) {
   if (!address || typeof address !== 'string') {
     throw new Error('A signaling address is required to enable ring notifications');
   }
@@ -194,8 +211,9 @@ export async function enableRingPush(address) {
     throw new Error('Notifications are blocked in this browser');
   }
 
-  const win = getWindow();
-  const permission = await win.Notification.requestPermission();
+  // Request permission before service worker registration, ready, or fetch.
+  const pendingPermission = permissionPromise || beginRingPushPermissionRequest();
+  const permission = await pendingPermission;
   if (permission !== 'granted') {
     throw new Error(permission === 'denied'
       ? 'Notifications are blocked in this browser'
