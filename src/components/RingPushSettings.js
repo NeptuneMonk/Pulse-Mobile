@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { FiBell, FiBellOff } from 'react-icons/fi';
 import { toast } from 'sonner';
 import {
+  beginRingPushPermissionRequest,
   disableRingPush,
   enableRingPush,
   getPushPermission,
@@ -12,10 +13,12 @@ import {
   sendTestRingPush,
 } from '../push/ringPush';
 
+export const DENIED_RECOVERY_COPY = 'Notifications are blocked in your browser. Tap the site-settings icon next to pulsemobile.app in the address bar → Permissions → Notifications → Allow, then tap Retry.';
+
 function statusCopy({ iosHint, supported, permission, enabled }) {
   if (iosHint) return 'On iPhone, tap Share, then Add to Home Screen, and open Pulse from that icon.';
   if (!supported) return 'This browser cannot receive background ring notifications.';
-  if (permission === 'denied') return 'Permission blocked. Allow notifications in the browser settings to enable this.';
+  if (permission === 'denied') return 'Permission blocked. Use Retry after you allow notifications.';
   if (enabled) return 'Enabled. This phone can buzz for incoming 547 rings while the browser is closed.';
   return 'Off. Incoming rings only alert you while Pulse Mobile is open.';
 }
@@ -25,6 +28,7 @@ export default function RingPushSettings({ address }) {
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [permission, setPermission] = useState(() => getPushPermission());
+  const [retryTick, setRetryTick] = useState(0);
   const iosHint = needsIosHomeScreenInstall();
   const supported = isPushSupported();
   const blocked = permission === 'denied';
@@ -38,28 +42,70 @@ export default function RingPushSettings({ address }) {
     sync();
   }, [sync, address]);
 
-  const toggle = useCallback(async () => {
-    if (busy) return;
-    if (iosHint) {
-      toast.error('Add Pulse Mobile to the Home Screen first');
-      return;
-    }
+  useEffect(() => {
+    const refresh = () => sync();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [sync]);
+
+  const finishEnable = useCallback(async (permissionPromise) => {
     setBusy(true);
     try {
-      if (enabled) {
-        await disableRingPush();
-        toast.success('Background ring notifications off');
-      } else {
-        await enableRingPush(address);
-        toast.success('Background ring notifications on');
-      }
+      await enableRingPush(address, { permissionPromise });
+      toast.success('Background ring notifications on');
     } catch (err) {
       toast.error(err.message || 'Could not update ring notifications');
     } finally {
       sync();
       setBusy(false);
     }
-  }, [address, busy, enabled, iosHint, sync]);
+  }, [address, sync]);
+
+  const toggle = useCallback(() => {
+    if (busy) return;
+    if (iosHint) {
+      toast.error('Add Pulse Mobile to the Home Screen first');
+      return;
+    }
+    if (enabled) {
+      setBusy(true);
+      disableRingPush()
+        .then(() => {
+          toast.success('Background ring notifications off');
+        })
+        .catch((err) => {
+          toast.error(err.message || 'Could not update ring notifications');
+        })
+        .finally(() => {
+          sync();
+          setBusy(false);
+        });
+      return;
+    }
+    // Start the permission prompt in this tap, before any await or state flush.
+    const permissionPromise = getPushPermission() === 'default'
+      ? beginRingPushPermissionRequest()
+      : Promise.resolve(getPushPermission());
+    finishEnable(permissionPromise);
+  }, [busy, enabled, finishEnable, iosHint, sync]);
+
+  const retryPermission = useCallback(() => {
+    if (busy) return;
+    const current = getPushPermission();
+    setPermission(current);
+    if (current === 'denied') {
+      setRetryTick((tick) => tick + 1);
+      return;
+    }
+    const permissionPromise = current === 'default'
+      ? beginRingPushPermissionRequest()
+      : Promise.resolve(current);
+    finishEnable(permissionPromise);
+  }, [busy, finishEnable]);
 
   const sendTest = useCallback(async () => {
     if (testing) return;
@@ -107,10 +153,26 @@ export default function RingPushSettings({ address }) {
           }`} />
         </button>
       </div>
+      {blocked ? (
+        <>
+          <p className="text-xs font-mono text-amber-400 mt-2" data-testid="ring-push-denied" data-retry={retryTick}>
+            {DENIED_RECOVERY_COPY}
+          </p>
+          <div className="row-actions" style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="term-btn"
+              onClick={retryPermission}
+              disabled={busy || iosHint || !supported || !address}
+              data-testid="ring-push-retry"
+            >
+              Retry
+            </button>
+          </div>
+        </>
+      ) : null}
       <p className="text-xs font-mono text-green-200/80 mt-2">
-        Enabling sends your public Elektron address to the Pulse push relay
-        (pulse-ring-push.nbobby79.workers.dev) so this phone can buzz for incoming 547 rings
-        while the browser is closed. The relay never sees who called or decrypts call data.
+        Enabling sends your public Elektron address to the Pulse push relay so this phone can buzz for incoming 547 rings while the browser is closed. The relay never sees who called or decrypts call data.
       </p>
       <p className="text-xs font-mono text-green-200/70 mt-2" data-testid="ring-push-hint">
         {statusCopy({ iosHint, supported, permission, enabled })}

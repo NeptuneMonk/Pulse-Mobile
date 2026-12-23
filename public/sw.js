@@ -33,27 +33,27 @@ function notificationForPayload(payload) {
   const kind = payload && payload.t;
   if (kind === 'test') {
     return {
-      title: 'Pulse Mobile test alert',
+      title: 'Pulse',
       options: {
-        body: 'Background ring notifications are active.',
+        body: 'Notifications are ready',
         icon: '/icon-192.png',
         badge: '/icon-192.png',
         tag: 'pulse-ring-test',
         renotify: true,
+        requireInteraction: false,
         data: { url: '/#app' },
       },
     };
   }
   return {
-    title: 'Incoming Pulse call',
+    title: 'Pulse',
     options: {
-      body: 'Tap to open Pulse Mobile and answer',
+      body: 'Incoming call',
       icon: '/icon-192.png',
       badge: '/icon-192.png',
       tag: 'pulse-ring',
       renotify: true,
-      requireInteraction: true,
-      vibrate: [300, 150, 300, 150, 300],
+      vibrate: [200, 100, 200],
       data: { url: '/#app' },
     },
   };

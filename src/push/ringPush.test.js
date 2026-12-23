@@ -4,6 +4,7 @@ import {
   VAPID_PUBLIC_KEY_FALLBACK,
   base64urlToUint8Array,
   disableRingPush,
+  beginRingPushPermissionRequest,
   enableRingPush,
   getPushPermission,
   isPushSupported,
@@ -207,7 +208,73 @@ test('enableRingPush refuses iPhone Safari until the app is on the Home Screen',
     standalone: false,
   });
   await expect(enableRingPush(ADDRESS)).rejects.toThrow(/Home Screen/);
+  expect(window.Notification.requestPermission).not.toHaveBeenCalled();
   expect(global.fetch).not.toHaveBeenCalled();
+});
+
+test('beginRingPushPermissionRequest invokes requestPermission before returning when permission is default', async () => {
+  installPushMocks({ permission: 'default', requestResult: 'granted' });
+  const pending = beginRingPushPermissionRequest();
+  expect(window.Notification.requestPermission).toHaveBeenCalledTimes(1);
+  await expect(pending).resolves.toBe('granted');
+});
+
+test('beginRingPushPermissionRequest does not re-prompt when permission is already granted', async () => {
+  installPushMocks({ permission: 'granted' });
+  await expect(beginRingPushPermissionRequest()).resolves.toBe('granted');
+  expect(window.Notification.requestPermission).not.toHaveBeenCalled();
+});
+
+test('enableRingPush requests notification permission before registering the worker or fetching', async () => {
+  const order = [];
+  const mocks = installPushMocks({ permission: 'default', requestResult: 'granted' });
+  window.Notification.requestPermission = jest.fn(async () => {
+    order.push('permission');
+    window.Notification.permission = 'granted';
+    return 'granted';
+  });
+  mocks.serviceWorker.register = jest.fn(async () => {
+    order.push('register');
+    return mocks.registration;
+  });
+  Object.defineProperty(window.navigator, 'serviceWorker', {
+    configurable: true,
+    value: mocks.serviceWorker,
+  });
+  global.fetch = jest.fn(async (url) => {
+    order.push(`fetch:${String(url)}`);
+    if (String(url).endsWith('/vapid-public-key')) {
+      return jsonResponse({ publicKey: VAPID_PUBLIC_KEY_FALLBACK });
+    }
+    return jsonResponse({ ok: true });
+  });
+
+  await enableRingPush(ADDRESS);
+
+  expect(order[0]).toBe('permission');
+  expect(order.indexOf('permission')).toBeLessThan(order.indexOf('register'));
+  expect(order.findIndex((step) => step.startsWith('fetch:'))).toBeGreaterThan(order.indexOf('permission'));
+});
+
+test('enableRingPush waits for a tap-started permission promise before service worker work', async () => {
+  const mocks = installPushMocks({ permission: 'default', requestResult: 'granted' });
+  let resolvePermission;
+  const permissionPromise = new Promise((resolve) => {
+    resolvePermission = resolve;
+  });
+  global.fetch
+    .mockResolvedValueOnce(jsonResponse({ publicKey: VAPID_PUBLIC_KEY_FALLBACK }))
+    .mockResolvedValueOnce(jsonResponse({ ok: true }));
+
+  const pending = enableRingPush(ADDRESS, { permissionPromise });
+  await Promise.resolve();
+  expect(mocks.serviceWorker.register).not.toHaveBeenCalled();
+  expect(global.fetch).not.toHaveBeenCalled();
+
+  window.Notification.permission = 'granted';
+  resolvePermission('granted');
+  await expect(pending).resolves.toEqual(expect.objectContaining({ ok: true }));
+  expect(mocks.serviceWorker.register).toHaveBeenCalledWith('/sw.js');
 });
 
 test('disableRingPush unsubscribes on the relay and in the browser', async () => {
