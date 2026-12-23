@@ -59,37 +59,75 @@ function notificationForPayload(payload) {
   };
 }
 
+function parseClientUrl(client) {
+  try {
+    return new URL(client.url);
+  } catch {
+    return null;
+  }
+}
+
+function isSameOriginClient(client) {
+  const parsed = parseClientUrl(client);
+  return Boolean(parsed && parsed.origin === self.location.origin);
+}
+
+function isPreferredPulseWindow(client) {
+  const parsed = parseClientUrl(client);
+  if (!parsed || parsed.origin !== self.location.origin) return false;
+  if (parsed.pathname !== '/' && parsed.pathname !== '') return false;
+  return parsed.hash === '' || parsed.hash === '#app';
+}
+
+function selectPulseWindow(windows) {
+  const sameOrigin = [];
+  for (const client of windows || []) {
+    if (isSameOriginClient(client)) sameOrigin.push(client);
+  }
+  if (sameOrigin.length === 0) return null;
+  return sameOrigin.find(isPreferredPulseWindow) || sameOrigin[0];
+}
+
+async function hasFocusedVisiblePulseWindow() {
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  for (const client of windows || []) {
+    if (!isSameOriginClient(client)) continue;
+    if (client.focused === true && client.visibilityState === 'visible') return true;
+  }
+  return false;
+}
+
 self.addEventListener('push', (event) => {
-  const payload = parsePushPayload(event);
-  const note = notificationForPayload(payload);
-  event.waitUntil(self.registration.showNotification(note.title, note.options));
+  event.waitUntil((async () => {
+    const payload = parsePushPayload(event);
+    const note = notificationForPayload(payload);
+    const kind = payload && payload.t;
+    // Chrome userVisibleOnly allows skipping a banner only when a same-origin
+    // window is already focused and visible. Always show test alerts.
+    if (kind !== 'test' && await hasFocusedVisiblePulseWindow()) {
+      return;
+    }
+    await self.registration.showNotification(note.title, note.options);
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const target = (event.notification.data && event.notification.data.url) || '/#app';
   event.waitUntil((async () => {
+    const fullUrl = new URL(target, self.location.origin).href;
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of windows) {
-      let sameOrigin = false;
+    const client = selectPulseWindow(windows);
+    // Never navigate an already-open Pulse tab: a reload would tear down the
+    // ringing screen and any live RTCPeerConnection.
+    if (client && typeof client.focus === 'function') {
       try {
-        sameOrigin = new URL(client.url).origin === self.location.origin;
-      } catch {
-        sameOrigin = false;
-      }
-      if (!sameOrigin) continue;
-      if (typeof client.navigate === 'function') {
-        try {
-          await client.navigate(target);
-        } catch {
-          // Focus the existing window even if navigation is blocked.
-        }
-      }
-      if (typeof client.focus === 'function') {
         await client.focus();
+        return;
+      } catch {
+        // Open a window if focusing the existing tab fails.
       }
-      return;
     }
-    await self.clients.openWindow(target);
+    await self.clients.openWindow(fullUrl);
   })());
 });
