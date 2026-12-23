@@ -42,6 +42,19 @@ module.exports = {
         '[/\\\\]node_modules[/\\\\](?!.*(bitcoinjs-lib|valibot|uint8array-tools)[/\\\\]).+\\.(js|jsx|mjs|cjs|ts|tsx)$',
         '^.+\\.module\\.(css|sass|scss)$',
       ];
+      // The Cloudflare Worker tree is Node/Workers source, not CRA app code.
+      jestConfig.testPathIgnorePatterns = [
+        ...(jestConfig.testPathIgnorePatterns || []),
+        '<rootDir>/cloudflare/',
+      ];
+      jestConfig.modulePathIgnorePatterns = [
+        ...(jestConfig.modulePathIgnorePatterns || []),
+        '<rootDir>/cloudflare/',
+      ];
+      jestConfig.watchPathIgnorePatterns = [
+        ...(jestConfig.watchPathIgnorePatterns || []),
+        '<rootDir>/cloudflare/',
+      ];
       return jestConfig;
     },
   },

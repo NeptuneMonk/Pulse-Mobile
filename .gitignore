@@ -3,3 +3,6 @@ build/
 .env
 .env.local
 .DS_Store
+cloudflare/pulse-ring-push/node_modules/
+cloudflare/pulse-ring-push/.wrangler/
+cloudflare/pulse-ring-push/.dev.vars

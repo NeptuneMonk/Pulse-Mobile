@@ -6,6 +6,8 @@ import ActiveCall from '../components/ActiveCall';
 import IncomingCallAlert from '../components/IncomingCallAlert';
 import CalleeFundPrompt, { CalleeBalanceCheck } from '../components/CalleeFundPrompt';
 import CallSettings from '../components/CallSettings';
+import RingPushSettings from '../components/RingPushSettings';
+import { refreshRingPushIfEnabled } from '../push/ringPush';
 import SignalingKeyStatus from '../components/SignalingKeyStatus';
 import SignalMeter from '../components/SignalMeter';
 import MeSignalCredit from '../components/MeSignalCredit';
@@ -217,6 +219,12 @@ export default function PulseApp() {
     }
     refreshLists();
   }, [refreshLists]);
+
+  useEffect(() => {
+    if (!identity?.address) return undefined;
+    refreshRingPushIfEnabled(identity.address).catch(() => {});
+    return undefined;
+  }, [identity?.address]);
 
   const findContact = useCallback((addresses) => {
     const list = contactsRef.current;
@@ -999,6 +1007,9 @@ export default function PulseApp() {
                 [ BACK ]
               </button>
               <CallSettings />
+              <div style={{ marginTop: 16 }}>
+                <RingPushSettings address={identity.address} />
+              </div>
               <div className="row-actions" style={{ marginTop: 16 }}>
                 <button type="button" className="term-btn amber" onClick={() => setShowAdvanced((v) => !v)}
                   aria-expanded={showAdvanced} data-testid="open-advanced">

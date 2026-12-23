@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pulse-ring-push",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "ELEKTRON_API": "https://mempool.elektron-net.org/api",
+    "ALLOWED_ORIGIN": "https://pulsemobile.app",
+    "VAPID_SUBJECT": "mailto:admin@pulsemobile.app"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RING_WATCHER",
+        "class_name": "RingWatcher"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["RingWatcher"]
+    }
+  ]
+}
