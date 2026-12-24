@@ -21,6 +21,8 @@ export const DEFAULT_SETTINGS = {
   accept_recent_confirmed: true,
   answering_machine_enabled: false,
   answering_machine_max_seconds: 15,
+  /** Classic speaker screening while a caller leaves a voicemail. Default off. */
+  answering_machine_live_screening: false,
   status_message: '',
   has_greeting: false,
 };

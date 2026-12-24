@@ -582,6 +582,28 @@ button, input, textarea {
   color: var(--phosphor);
 }
 
+.answering-machine-stage {
+  gap: 10px;
+}
+
+.am-badge {
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid #b45309;
+  border-radius: 999px;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  color: #fbbf24;
+  background: #451a03;
+}
+
+.am-remaining {
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: var(--phosphor-dim);
+}
+
 .phone-incoming {
   padding: 0;
 }
