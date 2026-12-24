@@ -373,7 +373,7 @@ export default function PulseApp() {
         try {
           const blob = await loadGreeting();
           if (blob) greetingUrl = URL.createObjectURL(blob);
-        } catch { /* beep only */ }
+        } catch { /* built-in default greeting */ }
         const record = addCallRecord({
           type: 'incoming',
           contactUrn: callerInfo.urn,
@@ -391,6 +391,7 @@ export default function PulseApp() {
           answeringMachine: {
             greetingUrl,
             maxSeconds: settings.answering_machine_max_seconds || 15,
+            liveScreening: settings.answering_machine_live_screening === true,
             onRecorded: async (blob) => {
               await addVoicemail({
                 fromAddress: callerInfo.address,

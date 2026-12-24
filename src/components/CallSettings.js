@@ -61,6 +61,14 @@ export default function CallSettings() {
     });
   }, [persist]);
 
+  const toggleLiveScreening = useCallback(() => {
+    setSettings((prev) => {
+      const next = persist({ answering_machine_live_screening: !prev.answering_machine_live_screening });
+      toast.success(next.answering_machine_live_screening ? 'Live screening on' : 'Live screening off');
+      return next;
+    });
+  }, [persist]);
+
   const startRecording = useCallback(async () => {
     try {
       const stream = await requestUserMedia({ audio: true, video: false });
@@ -188,7 +196,7 @@ export default function CallSettings() {
                 {settings.accept_calls
                   ? 'Turn off incoming calls first'
                   : settings.answering_machine_enabled
-                    ? 'Auto-answers, plays your greeting, records the caller'
+                    ? 'Auto-answers, plays a greeting, records the caller'
                     : 'Off — unanswered calls time out'}
               </p>
             </div>
@@ -207,7 +215,32 @@ export default function CallSettings() {
 
         {settings.answering_machine_enabled && !settings.accept_calls && (
           <div className="mt-3 pt-3 border-t border-amber-900/20">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div>
+                <p className="text-sm font-mono text-green-400">LIVE SCREENING</p>
+                <p className="text-xs font-mono text-green-200/80">
+                  {settings.answering_machine_live_screening
+                    ? 'On — you can hear the caller on speaker while they leave a voicemail'
+                    : 'Off — this phone stays silent while a voicemail is recorded'}
+                </p>
+              </div>
+              <button type="button" onClick={toggleLiveScreening}
+                aria-pressed={settings.answering_machine_live_screening === true}
+                className={`w-12 h-6 shrink-0 rounded-full transition-all relative ${
+                  settings.answering_machine_live_screening ? 'bg-amber-800/60' : 'bg-green-950/30'
+                }`}
+                data-testid="call-toggle-live-screening">
+                <div className={`absolute top-0.5 w-5 h-5 rounded-full transition-all ${
+                  settings.answering_machine_live_screening ? 'left-6 bg-amber-400' : 'left-0.5 bg-green-700/40'
+                }`} />
+              </button>
+            </div>
             <p className="text-xs font-mono text-amber-500/60 mb-2">GREETING (THIS DEVICE)</p>
+            <p className="text-xs font-mono text-green-200/80 mb-2">
+              {settings.has_greeting
+                ? 'Your saved greeting plays over the call after auto-answer. Discard it to use the built-in default greeting.'
+                : 'No custom greeting on this device. Callers hear the built-in default greeting, then a tone, until you record your own.'}
+            </p>
             <div className="flex items-center gap-2 flex-wrap">
               {isRecording ? (
                 <button type="button" onClick={stopRecording}
@@ -246,6 +279,11 @@ export default function CallSettings() {
             </div>
             {settings.has_greeting && !recordingBlob && (
               <p className="text-xs font-mono text-green-200/80 mt-2">Greeting stored locally. It is played over the call after you auto-answer.</p>
+            )}
+            {!settings.has_greeting && !recordingBlob && (
+              <p className="text-xs font-mono text-green-200/80 mt-2" data-testid="call-default-greeting-note">
+                Built-in default greeting is used until you save one on this device.
+              </p>
             )}
           </div>
         )}

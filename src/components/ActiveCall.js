@@ -44,6 +44,21 @@ import { callStatusCopy } from '../phone/callStatus';
 import { attachRemoteHangupWatch } from '../phone/remoteHangup';
 import { LEFT_SCREEN_WARNING } from '../phone/callVisibility';
 import useLeftScreenWarning from '../phone/useLeftScreenWarning';
+import {
+  AM_PHASE_CONNECTING,
+  AM_PHASE_GREETING,
+  AM_PHASE_RECORDING,
+  answeringMachineCopy,
+  applyLiveScreeningMute,
+  closeAudioContext,
+  createAnswerAudioContext,
+  defaultGreetingUrl,
+  playOutboundGreeting,
+  remainingSeconds,
+  resumeAudioContext,
+  silenceLocalMic,
+  waitForRemoteStream,
+} from '../phone/answeringMachine';
 
 /**
  * Stage 2 testing only. Elektron block gaps over the last 600 blocks were
@@ -220,7 +235,7 @@ export default function ActiveCall({
   isIncoming,
   incomingSignal,
   callType = 'audio', // 'audio' or 'video'
-  answeringMachine = null, // { greetingUrl, maxSeconds, onRecorded } — auto-record after connect
+  answeringMachine = null, // { greetingUrl, maxSeconds, liveScreening, onRecorded } — auto-record after connect
   preview = null, // development screenshots only: { state, reason, message }
   fundRecipientSats = 0,
   glareYield = 0,
@@ -264,6 +279,16 @@ export default function ActiveCall({
   const amStartedRef = useRef(false);
   const hangUpRef = useRef(() => {});
   const audioCtxRef = useRef(null);
+  const amRecorderRef = useRef(null);
+  const answeringMachineRef = useRef(answeringMachine);
+  const screeningMutedRef = useRef(false);
+  answeringMachineRef.current = answeringMachine;
+  const [amPhase, setAmPhase] = useState(answeringMachine ? AM_PHASE_CONNECTING : null);
+  const [screeningMuted, setScreeningMuted] = useState(false);
+  const [amRecordElapsed, setAmRecordElapsed] = useState(0);
+  screeningMutedRef.current = screeningMuted;
+  const liveScreening = answeringMachine?.liveScreening === true;
+  const screeningAudible = liveScreening && !screeningMuted;
   const remoteHangupRef = useRef(null);
   const callGenRef = useRef(0);
   const glareYieldHandledRef = useRef(0);
@@ -291,7 +316,7 @@ export default function ActiveCall({
     } else {
       stopDialingTone();
     }
-    if (callState === 'connected') {
+    if (callState === 'connected' && !answeringMachine) {
       playConnectedTone();
     }
     if (callState === 'ended') {
@@ -299,7 +324,7 @@ export default function ActiveCall({
       playHangupTone();
     }
     return () => stopAllTones();
-  }, [callState]);
+  }, [callState, answeringMachine]);
 
   const finishIceFailure = (pc, startedAt) => {
     if (hungUpRef.current || iceFailedRef.current || !connectingRef.current) return;
@@ -367,70 +392,91 @@ export default function ActiveCall({
     return () => clearInterval(timerRef.current);
   }, [callState]);
 
-  // Answering machine: once the WebRTC session is up, play the local greeting
-  // into the outbound audio track, then record the remote party.
+  // Keep the callee's speakers silent unless live screening is enabled.
+  useEffect(() => {
+    if (!answeringMachine) return undefined;
+    applyLiveScreeningMute({
+      remoteAudio: remoteAudioRef.current,
+      remoteVideo: remoteVideoRef.current,
+      liveScreening,
+      screeningAudible,
+    });
+    silenceLocalMic(localStreamRef.current);
+    return undefined;
+  }, [answeringMachine, liveScreening, screeningAudible, callState]);
+
+  useEffect(() => {
+    if (amPhase !== AM_PHASE_RECORDING) return undefined;
+    const id = setInterval(() => setAmRecordElapsed((value) => value + 1), 1000);
+    return () => clearInterval(id);
+  }, [amPhase]);
+
+  // Answering machine: once the WebRTC session is up, attach the greeting
+  // destination to the outbound track FIRST, play greeting + beep, then record.
   useEffect(() => {
     if (!answeringMachine || callState !== 'connected' || amStartedRef.current) return;
     amStartedRef.current = true;
-    let recorder = null;
     let timer = null;
     let cancelled = false;
 
     const run = async () => {
       const pc = pcRef.current;
       if (!pc || hungUpRef.current) return;
+      silenceLocalMic(localStreamRef.current);
+      applyLiveScreeningMute({
+        remoteAudio: remoteAudioRef.current,
+        remoteVideo: remoteVideoRef.current,
+        liveScreening: answeringMachine.liveScreening === true,
+        screeningAudible: answeringMachine.liveScreening === true && !screeningMutedRef.current,
+      });
       try {
-        const ctx = new AudioContext();
+        const ctx = createAnswerAudioContext();
         audioCtxRef.current = ctx;
+        await resumeAudioContext(ctx);
         const dest = ctx.createMediaStreamDestination();
-        if (answeringMachine.greetingUrl) {
-          const audio = new Audio(answeringMachine.greetingUrl);
-          const source = ctx.createMediaElementSource(audio);
-          source.connect(dest);
-          await audio.play();
-          await new Promise((resolve) => {
-            audio.onended = resolve;
-            audio.onerror = resolve;
-          });
-        } else {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.frequency.value = 1000;
-          gain.gain.value = 0.08;
-          osc.connect(gain);
-          gain.connect(dest);
-          osc.start();
-          await new Promise((r) => setTimeout(r, 400));
-          osc.stop();
-        }
-        if (cancelled || hungUpRef.current) return;
-        const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'audio');
-        const outTrack = dest.stream.getAudioTracks()[0];
-        if (sender && outTrack) await sender.replaceTrack(outTrack);
+        setAmPhase(AM_PHASE_GREETING);
+        await playOutboundGreeting({
+          pc,
+          ctx,
+          dest,
+          greetingUrl: answeringMachine.greetingUrl || null,
+          fallbackGreetingUrl: defaultGreetingUrl(process.env.PUBLIC_URL),
+          isCancelled: () => cancelled || hungUpRef.current,
+          log: callLog,
+        });
       } catch (e) {
         callLog('WARN', `ANSWERING MACHINE GREETING FAILED: ${e.message}`);
       }
       if (cancelled || hungUpRef.current) return;
-      const remoteStream = remoteAudioRef.current?.srcObject;
+      const remoteStream = await waitForRemoteStream(
+        () => remoteAudioRef.current?.srcObject || null,
+        { isCancelled: () => cancelled || hungUpRef.current },
+      );
       if (!remoteStream) {
         callLog('WARN', 'ANSWERING MACHINE: NO REMOTE AUDIO');
+        hangUpRef.current('answering-machine');
         return;
       }
       const mimeType = (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus'))
         ? 'audio/webm;codecs=opus' : 'audio/webm';
       const chunks = [];
+      let recorder = null;
       try {
         recorder = new MediaRecorder(remoteStream, { mimeType });
       } catch (e) {
         callLog('ERROR', `ANSWERING MACHINE RECORDER FAILED: ${e.message}`);
+        hangUpRef.current('answering-machine');
         return;
       }
+      amRecorderRef.current = recorder;
       recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
       recorder.onstop = () => {
         const blob = new Blob(chunks, { type: mimeType });
         answeringMachine.onRecorded?.(blob);
       };
       recorder.start(200);
+      setAmPhase(AM_PHASE_RECORDING);
+      setAmRecordElapsed(0);
       callLog('INFO', 'ANSWERING MACHINE RECORDING');
       const maxMs = (answeringMachine.maxSeconds || 15) * 1000;
       timer = setTimeout(() => {
@@ -444,6 +490,11 @@ export default function ActiveCall({
       clearTimeout(timer);
     };
   }, [callState, answeringMachine]);
+
+  useEffect(() => () => {
+    closeAudioContext(audioCtxRef.current);
+    audioCtxRef.current = null;
+  }, []);
 
   // Audio level monitoring
   const startAudioLevel = useCallback((stream) => {
@@ -477,6 +528,15 @@ export default function ActiveCall({
         setHasVideo(true);
         if (remoteVideoRef.current) {
           remoteVideoRef.current.srcObject = stream;
+          const am = answeringMachineRef.current;
+          if (am) {
+            applyLiveScreeningMute({
+              remoteAudio: remoteAudioRef.current,
+              remoteVideo: remoteVideoRef.current,
+              liveScreening: am.liveScreening === true,
+              screeningAudible: am.liveScreening === true && !screeningMutedRef.current,
+            });
+          }
           remoteVideoRef.current.play().catch(() => {});
           callLog('INFO', 'REMOTE VIDEO STREAM ATTACHED');
         }
@@ -484,6 +544,15 @@ export default function ActiveCall({
       if (event.track.kind === 'audio') {
         if (remoteAudioRef.current) {
           remoteAudioRef.current.srcObject = stream;
+          const am = answeringMachineRef.current;
+          if (am) {
+            applyLiveScreeningMute({
+              remoteAudio: remoteAudioRef.current,
+              remoteVideo: remoteVideoRef.current,
+              liveScreening: am.liveScreening === true,
+              screeningAudible: am.liveScreening === true && !screeningMutedRef.current,
+            });
+          }
           remoteAudioRef.current.play().catch(() => {});
           callLog('INFO', 'REMOTE AUDIO STREAM ATTACHED');
         }
@@ -1054,13 +1123,18 @@ export default function ActiveCall({
       remoteHangupRef.current.dispose();
       remoteHangupRef.current = null;
     }
+    if (amRecorderRef.current && amRecorderRef.current.state === 'recording') {
+      try { amRecorderRef.current.stop(); } catch { /* already stopped */ }
+    }
+    amRecorderRef.current = null;
     cleanupCall(pcRef.current, localStreamRef.current);
     clearInterval(timerRef.current);
     // Exit fullscreen if active
     exitFullscreen();
     setEndReason(why);
     setCallState('ended');
-    if (audioCtxRef.current) audioCtxRef.current.close().catch(() => {});
+    closeAudioContext(audioCtxRef.current);
+    audioCtxRef.current = null;
     const connected = wasConnectedRef.current;
     setTimeout(() => onEnd({ duration, connected, reason: why }), 1000);
   }, [onEnd, duration]);
@@ -1129,6 +1203,16 @@ export default function ActiveCall({
     iceNote: callState === 'ended' ? iceNote : '',
   });
   const pulse = callState === 'waiting' || callState === 'answering' || callState === 'connecting';
+  const amCopy = answeringMachine
+    ? answeringMachineCopy({
+      callState,
+      phase: amPhase,
+      liveScreening,
+      screeningAudible,
+    })
+    : null;
+  const amMaxSeconds = answeringMachine?.maxSeconds || 15;
+  const amRemaining = remainingSeconds(amRecordElapsed, amMaxSeconds);
 
   const controls = (
     <div className="call-controls" data-testid="call-controls">
@@ -1188,6 +1272,62 @@ export default function ActiveCall({
           <button type="button" onClick={() => hangUp('dismissed')}
             className="term-btn danger" data-testid="call-perm-dismiss">
             Dismiss
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (answeringMachine) {
+    return (
+      <div ref={containerRef}
+           className="relative flex flex-col h-full min-h-0"
+           data-testid="active-call-inline">
+        <audio
+          ref={remoteAudioRef}
+          autoPlay
+          playsInline
+          muted={!screeningAudible}
+        />
+        <div className="call-stage answering-machine-stage" data-testid="answering-machine-view">
+          <p className="am-badge" data-testid="answering-machine-badge">{amCopy.badge}</p>
+          <div className={`call-avatar ${pulse ? 'ring-pulse animate-pulse' : ''}`}>{face}</div>
+          <p className="call-name">{contact.urn || contact.name || 'Unknown'}</p>
+          <p className="call-title" data-testid="answering-machine-status">{amCopy.title}</p>
+          <p className="call-detail" data-testid="answering-machine-detail">{amCopy.detail}</p>
+          <p className="call-detail" data-testid="answering-machine-screening">{amCopy.screeningLabel}</p>
+          {amPhase === AM_PHASE_RECORDING ? (
+            <p className="call-clock" data-testid="answering-machine-timer">
+              {formatTime(amRecordElapsed)} / {formatTime(amMaxSeconds)}
+              <span className="am-remaining"> · {amRemaining}s left</span>
+            </p>
+          ) : (
+            <p className="call-detail" data-testid="answering-machine-timer">
+              {amMaxSeconds}s recording limit
+            </p>
+          )}
+          {mediaNote ? <p className="call-detail">{mediaNote}</p> : null}
+          {iceNote && callState !== 'ended' ? (
+            <p className="call-detail" data-testid="ice-stuck" role="status">{iceNote}</p>
+          ) : null}
+        </div>
+        <div className="call-controls" data-testid="answering-machine-controls">
+          {liveScreening && callState !== 'ended' ? (
+            <button
+              type="button"
+              onClick={() => setScreeningMuted((value) => !value)}
+              className="call-key"
+              data-testid="answering-machine-screen-toggle"
+              aria-label={screeningMuted ? 'Unmute live screening' : 'Mute live screening'}
+            >
+              {screeningMuted ? <FiMicOff size={18} /> : <FiMic size={18} />}
+              <span>{screeningMuted ? 'Hear caller' : 'Mute speaker'}</span>
+            </button>
+          ) : null}
+          <button type="button" onClick={() => hangUp('answering-machine')}
+            className="call-key danger" data-testid="call-hangup-btn" aria-label="Stop recording">
+            <FiPhoneOff size={20} />
+            <span>Stop</span>
           </button>
         </div>
       </div>
